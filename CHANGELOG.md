@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.15
+
+- Updated the Marketplace description to highlight spool assignments, per-tool filament checks, and automatic usage tracking.
+- Submit new versioned GitHub releases to Prusa automatically with their matching changelog entry.
+
 ## 0.1.14
 
 - Keep inventory column widths and row heights stable when assigning spools and label the printer column **Printer**.

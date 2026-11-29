@@ -1,8 +1,8 @@
 name: spoolman-connect
 title: Spoolman Connect
-summary: Assign Spoolman reels to printer tools and deduct measured filament usage.
+summary: Manage spool assignments for printer tools and MMU slots, check filament before printing, and track usage in Spoolman from Prusa Connect Local.
 kind: sink
-version: 0.1.14
+version: 0.1.15
 license: MIT
 contract_major: 1
 needs:

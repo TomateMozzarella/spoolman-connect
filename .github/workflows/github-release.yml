@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -70,3 +71,6 @@ jobs:
           fi
           gh release create "$tag" "$RELEASE_ARCHIVE" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Spoolman Connect $RELEASE_VERSION" --notes-file notes.md --latest
+          jq -n --arg ref "$tag" --rawfile changelog notes.md \
+            '{ref: $ref, inputs: {submit: true, changelog: $changelog}}' |
+            gh api --method POST "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" --input -

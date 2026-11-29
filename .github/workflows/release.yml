@@ -6,6 +6,10 @@ on:
         description: Submit this release tag to Prusa for review
         type: boolean
         default: false
+      changelog:
+        description: Release notes for the Marketplace
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -19,8 +23,8 @@ jobs:
       path: .
       core-ref: v0.1.0-beta.2
       dry-run: ${{ !inputs.submit }}
+      changelog: ${{ inputs.changelog }}
       check-version: ${{ inputs.submit }}
       bundle-command: npm ci --prefix ui && npm run build --prefix ui
     secrets:
       PRUSA_CONNECT_EXTENSION_SIGNING_KEY: ${{ secrets.PRUSA_CONNECT_EXTENSION_SIGNING_KEY }}
-
