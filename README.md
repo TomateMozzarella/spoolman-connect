@@ -20,22 +20,66 @@ Manage Spoolman reels and track filament usage directly in Prusa Connect Local. 
 - **Filament details.** View print temperatures, diameter, density, and other spools of the same filament when available in Spoolman.
 - **Automatic usage tracking.** Record consumption regardless of how a print starts when a spool is assigned and the firmware reports a supported extrusion counter. The extension log records assignments and usage.
 - **Filament check.** The print dialog for files on server storage compares the estimated filament use of each G-code tool with its spool's remaining weight. It flags missing assignments and insufficient filament so you can decide whether to proceed.
-- **Print with Spoolman.** The file action asks when a spool is missing and can optionally ask you to confirm assigned spools before starting.
+- **Print with Spoolman.** The file action asks when no spools are assigned on the printer and can optionally ask you to confirm assigned spools before starting.
 - **Interface.** A dedicated extension page and printer tab in English and German, with Prusa spool illustrations for light and dark themes.
 
-<details>
-<summary>Install, update, and uninstall</summary>
+## Which print action should I use?
 
-Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. The Prusa Connect server needs access to your Spoolman instance.
+| Print path | Filament check before starting |
+| --- | --- |
+| **Storage → Print** for a file on the Prusa Connect server | Spoolman Connect shows estimated consumption and remaining weight for each reported G-code tool on the selected printer. Warnings are advisory. |
+| **Print** for a file already on the printer, or a start from the printer itself | The print starts without a Spoolman confirmation. The device-file API does not provide per-tool weight estimates. |
+| **Print with Spoolman** for a file already on the printer | Prompts if the printer has no assigned spools. Turn on **Confirm spool before print** to review existing assignments at each start through this action. |
+
+Usage tracking works independently of the print action. Assign the correct spool to each tool and keep Spoolman reachable from Prusa Connect Local. Tracking requires the printer firmware to report a supported extrusion counter. The extension shows the counter status on each tool card.
+
+## Install, update, and uninstall
+
+<details>
+<summary>Installation</summary>
+
+Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL reachable **from the Prusa Connect server**. In Docker, use the Spoolman service name on a shared network or a reachable LAN address.
+
+**Marketplace.** Once the extension is listed, open **Settings → Extensions**, find **Spoolman Connect**, choose **Install**, and review the requested permissions.
+
+**Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.1.12 \
-  -config /path/to/config.yaml -from /path/to/spoolman-connect-0.1.12.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.1.12 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.1.12.tar.gz -approve
 ```
 
-Enter your Spoolman address under **Settings → Extensions → Spoolman Connect**. For Docker, copy the archive into the container, run the installation command there, and restart the container when no print is running.
+On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
 
-To update, use the same module path with the new version and archive. To uninstall, select **Remove** in the extension settings.
+For the official Docker image, the example assumes the container is named `prusa_connect` and uses `/config/config.yaml`. Adjust those values to match your deployment.
+
+```sh
+docker cp spoolman-connect-0.1.12.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.12.tar.gz
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.12 -config /config/config.yaml -from /tmp/spoolman-connect-0.1.12.tar.gz -approve
+docker restart prusa_connect
+```
+
+Restart the Prusa Connect service or container after a manual install, when no print is running. Then open **Settings → Extensions → Spoolman Connect**, save the Spoolman URL, and open **Spoolman Connect** from the sidebar. Check that the inventory loads, then assign the spools mounted on your printer to their tool or MMU slot.
+
+</details>
+
+<details>
+<summary>Update</summary>
+
+- **Marketplace installation.** Open **Settings → Extensions → Spoolman Connect** and select **Update** when a newer approved version is offered. Review any new permissions.
+- **Manual installation.** Download the new installation archive and repeat the installation command using its version number and filename. Keep the installed module path, server configuration, and persistent data directory the same so the update can reuse your settings and assignments. Restart Prusa Connect when idle and verify the version and your assignments in the extension.
+
+</details>
+
+<details>
+<summary>Uninstall</summary>
+
+Open **Settings → Extensions → Spoolman Connect** and choose **Remove**. Alternatively, on a native installation use the same configuration file as your server:
+
+```sh
+prusa-connect module remove sink:spoolman-connect -config /path/to/config.yaml
+```
+
+For Docker, run the command inside the container using `/prusa_connect` and your container's configuration path. Restart the service or container after a CLI removal. Spoolman is a separate service and retains its inventory and recorded usage.
 
 </details>
 

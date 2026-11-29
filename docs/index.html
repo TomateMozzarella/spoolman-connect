@@ -34,14 +34,8 @@
     </details>
   </section>
   <section aria-label="Installation and maintenance">
-    <details>
-      <summary>Install, update, and uninstall</summary>
-      <p>Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Download the release archive and run these commands if you use the official Docker container.</p>
-      <pre><code>docker cp spoolman-connect-0.1.12.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.12.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.12 -config /config/config.yaml -from /tmp/spoolman-connect-0.1.12.tar.gz -approve
-docker restart prusa_connect</code></pre>
-      <p>Enter your Spoolman address under <strong>Settings → Extensions → Spoolman Connect</strong>. To update, use the new archive and version with the same module path. To uninstall, choose <strong>Remove</strong>. Restart the container when no print is running.</p>
-    </details>
+    <p><a href="https://github.com/TomateMozzarella/spoolman-connect#install-update-and-uninstall">Installation, update, and removal guide</a></p>
+    <p><a href="https://github.com/TomateMozzarella/spoolman-connect#which-print-action-should-i-use">Compare print options and filament checks</a></p>
   </section>
   <footer>
     <p>The extension code is covered by the <a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/LICENSE">MIT License</a>. The Prusa SDK and spool illustrations are covered by the <a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/PRUSA-CONNECT-LICENSE">Prusa license terms</a>.</p>
