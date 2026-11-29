@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- Originale Prusa-Spulenmotive für helle und dunkle Darstellung.
+- Animierte Übersicht und erweiterte Funktionsliste in der README.
+
 ## 0.1.8
 
 - Druckerwahl mit kompakten Werkzeugkarten für alle Positionen des ausgewählten Druckers.
@@ -26,4 +31,3 @@
 - Filamentdetails öffnen über das Symbol in der Namenszelle und schließen auch per Klick auf die abgedunkelte Fläche.
 - Druckdateien über „Print with Spoolman“ starten, mit optionaler Rollenbestätigung vor dem Start.
 - Die offene Weboberfläche meldet erkannte Drucke ohne Rollenzuordnung.
-

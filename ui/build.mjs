@@ -17,4 +17,7 @@ await cp(new URL('./index.js', import.meta.url), new URL('index.js', dir));
 await cp(new URL('./inventory.js', import.meta.url), new URL('inventory.js', dir));
 await cp(new URL('./print.js', import.meta.url), new URL('print.js', dir));
 await cp(new URL('./locales/', import.meta.url), new URL('locales/', dir), { recursive: true });
-
+const spoolPos = await readFile(new URL('./assets/spool-pos.svg', import.meta.url), 'utf8');
+const spoolNeg = await readFile(new URL('./assets/spool-neg.svg', import.meta.url), 'utf8');
+await writeFile(new URL('spool-art.js', dir),
+  `export const spoolPos = ${JSON.stringify(spoolPos)};\nexport const spoolNeg = ${JSON.stringify(spoolNeg)};\n`);

@@ -1,4 +1,5 @@
 <script>
+  import { spoolPos, spoolNeg } from './spool-art.js';
   import { onMount, tick } from 'svelte';
 
   let { host, inventory, deviceId = '' } = $props();
@@ -443,22 +444,10 @@
 </section>
 
 {#snippet spoolArt(filament)}
-  <svg class="spool-art" viewBox="0 0 128 104" style:--filament={filament} aria-hidden="true">
-    <ellipse cx="61" cy="91" rx="41" ry="4" fill="#171514" opacity=".22" />
-    <g transform="translate(13 0) scale(.8 1) rotate(17 63 49)" stroke="var(--spool-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="39" cy="48" rx="27" ry="38" fill="var(--spool-rim)" />
-      <ellipse cx="39" cy="48" rx="21" ry="31" fill="var(--spool-shade)" />
-      <path d="M38 19h42v58H38c-10-2-16-14-16-29s6-27 16-29Z" fill="var(--filament)" />
-      <path d="M44 20c-15 16-15 42 0 56m8-56c-15 16-15 42 0 56m8-56c-15 16-15 42 0 56m8-56c-15 16-15 42 0 56" fill="none" opacity=".45" stroke-width="1.3" />
-      <ellipse cx="81" cy="48" rx="30" ry="38" fill="var(--spool-rim)" />
-      <ellipse cx="81" cy="48" rx="24" ry="31" fill="var(--filament)" />
-      <path d="m81 48-3-30m3 30 20-17m-20 17 20 16m-20-16-3 30m3-30L61 33m20 15L62 65" stroke="var(--spool-rim)" stroke-width="4" />
-      <ellipse cx="81" cy="48" rx="12" ry="15" fill="var(--spool-rim)" />
-      <ellipse cx="81" cy="48" rx="6" ry="8" fill="var(--spool-shade)" />
-      <path d="M101 74c11 9 3 17-12 19l-12 2" fill="none" stroke-width="5" />
-      <path d="M101 74c11 9 3 17-12 19l-12 2" fill="none" stroke="var(--filament)" stroke-width="2.4" />
-    </g>
-  </svg>
+  <span class="spool-art" style:--material-colour={filament} aria-hidden="true">
+    <span class="spool-light">{@html spoolPos}</span>
+    <span class="spool-dark">{@html spoolNeg}</span>
+  </span>
 {/snippet}
 
 <style>
@@ -539,7 +528,10 @@
   .dialog-heading p { margin: 0; }
   .dialog-heading h2 { font-size: 1.45rem; margin: .2rem 0 0; }
   .fact-panel { margin-bottom: 1rem; }
-  .spool-art { --spool-ink: #242221; --spool-rim: #e9e4dc; --spool-shade: #746c62; display: block; width: 6.7rem; height: 5rem; flex: 0 0 6.7rem; }
+  .spool-art { display: block; width: 6.7rem; height: 5rem; flex: 0 0 6.7rem; }
+  .spool-art > span { height: 100%; }
+  .spool-light, :global(.dark) .spool-dark { display: block; }
+  .spool-dark, :global(.dark) .spool-light { display: none; }
   dl { display: grid; flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .75rem 1rem; margin: 0; }
   dt { color: var(--muted-foreground, inherit); font-size: .8rem; }
   dd { margin: 0; font-weight: 600; }
@@ -553,5 +545,4 @@
   .swatch { display: inline-block; width: .85rem; height: .85rem; border-radius: .2rem; vertical-align: -.05em; margin-inline-end: .3rem; border: 1px solid var(--border, #777); }
   footer { font-size: .8rem; margin-top: 1.25rem; }
 </style>
-
 

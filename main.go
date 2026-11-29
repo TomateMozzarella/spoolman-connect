@@ -23,7 +23,7 @@ import (
 )
 
 const name = "spoolman-connect"
-const version = "0.1.8"
+const version = "0.1.9"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -114,4 +114,3 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 	log.Printf("Spoolman: configured endpoint %s://%s", u.Scheme, u.Host)
 	return nil
 }
-
