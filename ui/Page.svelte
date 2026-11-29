@@ -272,15 +272,6 @@
             {/if}
           </div>
           <div class="printer-tools">
-          {#if tools.filter((tool) => tool.tool).length > 1}
-            <div class="tool-picker" role="group" aria-label={t('target')}>
-              {#each tools.filter((tool) => tool.tool) as tool (keyOf(tool))}
-                <button type="button" disabled={saving || positionsError}
-                  aria-pressed={selectedTool && keyOf(selectedTool) === keyOf(tool)}
-                  onclick={() => selectTarget(keyOf(tool))}>{toolLabel(tool.tool)}</button>
-              {/each}
-            </div>
-          {/if}
           <div class="cards" class:compact={tools.length > 1}>
       {#each tools as row (keyOf(row))}
         {@const key = keyOf(row)}
@@ -293,7 +284,7 @@
             {@render spoolArt(selected ? color(selected) : 'var(--border, #888)')}
             <strong>{selected?.filament.name || (row.spool_id ? `#${row.spool_id}` : t('unassigned'))}</strong>
             <span class="muted">{selected ? [selected.filament.vendor?.name, selected.filament.material].filter(Boolean).join(' · ') || '—' : '—'}</span>
-            <span>{weight(selected?.remaining_weight)}</span>
+            <span class="spool-weight">{weight(selected?.remaining_weight)}</span>
           </div>
           <p class:available={row.connected && row.has_odometer} class="tracking">{!row.connected ? t('offline') : row.has_odometer ? t('counter') : t('noCounter')}</p>
           {#if row.tool && row.pending_mm > 0}
@@ -313,27 +304,27 @@
               <button type="button" aria-expanded={pickerKey === key} onclick={() => chooseFor(row)} disabled={saving || positionsError || connection !== 'ready'}>{t('chooseSpool')}</button>
               <button class="release-button" type="button" onclick={() => save(row, 0)}
                 disabled={!row.spool_id || saving || positionsError || connection !== 'ready'}>{t('unassign')}</button>
+              {#if pickerKey === key}
+                <div class="picker" aria-label={t('chooseSpool')}>
+                  {#if quickDevice === row.device}
+                    <div class="quick-status"><strong>{t('quickAssign')}</strong>
+                      <button type="button" onclick={() => { pickerKey = ''; quickDevice = ''; }}>{t('close')}</button>
+                    </div>
+                  {/if}
+                  <label>{t('search')}<input type="search" bind:this={pickerInput} bind:value={pickerSearch} /></label>
+                  <ul class="options">
+                    {#each pickerResults as spool (spool.id)}
+                      <li><button type="button" onclick={() => save(row, spool.id)} disabled={saving || row.spool_id === spool.id || connection !== 'ready'}>
+                        <span><span class="swatch" style:background={color(spool)}></span>{spool.filament.name} <small>#{spool.id}</small></span>
+                        <small>{row.spool_id === spool.id ? t('assigned') : placements.has(spool.id) ? placementLabel(spool) : weight(spool.remaining_weight)}</small>
+                      </button></li>
+                    {:else}
+                      <li class="muted">{t('noResults')}</li>
+                    {/each}
+                  </ul>
+                </div>
+              {/if}
             </div>
-            {#if pickerKey === key}
-              <div class="picker" aria-label={t('chooseSpool')}>
-                {#if quickDevice === row.device}
-                  <div class="quick-status"><strong>{t('quickAssign')}</strong>
-                    <button type="button" onclick={() => { pickerKey = ''; quickDevice = ''; }}>{t('close')}</button>
-                  </div>
-                {/if}
-                <label>{t('search')}<input type="search" bind:this={pickerInput} bind:value={pickerSearch} /></label>
-                <ul class="options">
-                  {#each pickerResults as spool (spool.id)}
-                    <li><button type="button" onclick={() => save(row, spool.id)} disabled={saving || row.spool_id === spool.id || connection !== 'ready'}>
-                      <span><span class="swatch" style:background={color(spool)}></span>{spool.filament.name} <small>#{spool.id}</small></span>
-                      <small>{row.spool_id === spool.id ? t('assigned') : placements.has(spool.id) ? placementLabel(spool) : weight(spool.remaining_weight)}</small>
-                    </button></li>
-                  {:else}
-                    <li class="muted">{t('noResults')}</li>
-                  {/each}
-                </ul>
-              </div>
-            {/if}
           {/if}
         </article>
       {/each}
@@ -467,7 +458,7 @@
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .8rem; align-items: start; }
   .cards.compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .55rem; }
   .cards.compact article { gap: .4rem; padding: .65rem; }
-  .cards.compact .spool-face { grid-template-rows: 3.45rem repeat(3, 1.15rem); gap: .1rem; }
+  .cards.compact .spool-face { grid-template-rows: 3.45rem repeat(3, minmax(1.4rem, auto)); gap: .1rem; }
   .cards.compact .spool-art { height: 3.45rem; width: 4.75rem; }
   .cards.compact .card-actions button { font-size: .85rem; padding: .3rem .5rem; }
   .printers { display: grid; gap: .95rem; }
@@ -484,8 +475,9 @@
   }
   article { min-width: 0; padding: .9rem; display: flex; flex-direction: column; gap: .65rem; }
   .muted, footer { color: var(--muted-foreground, inherit); }
-  .spool-face { display: grid; justify-items: center; text-align: center; grid-template-rows: 5rem repeat(3, 1.4rem); gap: .18rem; min-width: 0; }
-  .spool-face :is(strong, span) { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .spool-face { display: grid; justify-items: center; text-align: center; grid-template-rows: 5rem repeat(3, minmax(1.4rem, auto)); gap: .18rem; min-width: 0; }
+  .spool-weight { line-height: 1.4; white-space: nowrap; }
+  .spool-face > :is(strong, .muted) { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tracking { font-size: .8rem; padding: .35rem .55rem; border-radius: .25rem; background: var(--muted, transparent); margin: auto 0 0; }
   .available { border-inline-start: .2rem solid #368463; }
   label { display: grid; gap: .3rem; font-size: .85rem; }
@@ -501,15 +493,19 @@
   .filters input { width: min(100%, 17rem); }
   .filters :is(input, select, button) { box-sizing: border-box; height: 2.65rem; line-height: 1.2; font-size: .875rem; }
   .column-sort { padding: 0; border: 0; background: transparent; white-space: nowrap; }
-  .card-actions { display: grid; gap: .4rem; }
+  .card-actions { position: relative; display: grid; gap: .4rem; }
   .card-actions button { width: 100%; }
   .release-button:disabled { opacity: .5; }
-  .target-tool, .tool-picker [aria-pressed="true"] { border-color: #ef7c45; box-shadow: inset 0 0 0 1px #ef7c45; }
+  .target-tool { border-color: #ef7c45; box-shadow: inset 0 0 0 1px #ef7c45; }
   .printer-tools { min-width: 0; }
-  .tool-picker { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .7rem; }
   [aria-expanded="true"] { border-color: var(--ring, #e85d28); }
   .picker, .fact-panel { padding: .8rem; background: var(--muted, transparent); border-radius: .4rem; }
   .dialog-heading, .fact-panel { display: flex; align-items: center; gap: 1rem; }
+  .picker {
+    position: absolute; z-index: 5; inset: calc(100% + .25rem) 0 auto;
+    background: var(--surface, Canvas); border: 1px solid var(--border, #777);
+    box-shadow: 0 .6rem 1.5rem #0004;
+  }
   .picker input { width: 100%; box-sizing: border-box; }
   .options, .related { list-style: none; padding: 0; margin: .65rem 0 0; }
   .options { max-height: 15rem; overflow: auto; }

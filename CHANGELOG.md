@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.10
+
+- Rollenauswahl direkt auf den Werkzeugkarten ohne zusätzliche Werkzeugleiste.
+- Die durchsuchbare Auswahl klappt über den Inhalt und hält die Karten und den Bestand an ihrer Position.
+- Mehr Platz für das Restgewicht auf kompakten Werkzeugkarten.
+
 ## 0.1.9
 
 - Originale Prusa-Spulenmotive für helle und dunkle Darstellung.

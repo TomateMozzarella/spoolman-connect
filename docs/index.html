@@ -37,8 +37,8 @@
     <details>
       <summary>Installation, Update und Deinstallation</summary>
       <p>Getestet mit Prusa Connect Local <code>0.1.0-beta.2</code>. Lade das Release-Archiv herunter. Beispiel für den offiziellen Docker-Container:</p>
-      <pre><code>docker cp spoolman-connect-0.1.9.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.9.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.9 -config /config/config.yaml -from /tmp/spoolman-connect-0.1.9.tar.gz -approve
+      <pre><code>docker cp spoolman-connect-0.1.10.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.10.tar.gz
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.10 -config /config/config.yaml -from /tmp/spoolman-connect-0.1.10.tar.gz -approve
 docker restart prusa_connect</code></pre>
       <p>Die Spoolman-Adresse unter <strong>Einstellungen → Erweiterungen → Spoolman Connect</strong> speichern. Für ein Update Archiv und Versionsnummer ersetzen und denselben Modulpfad verwenden. Zum Deinstallieren <strong>Entfernen</strong> wählen. Den Container erst neu starten, wenn kein Druck läuft.</p>
     </details>

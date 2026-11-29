@@ -2,7 +2,11 @@
 
 Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen einzelnen Drucker, mehrere Werkzeuge und MMU-Slots.
 
-**[Installationspaket herunterladen](https://github.com/TomateMozzarella/spoolman-connect/releases/latest)** · [Changelog](CHANGELOG.md) · [MIT-Lizenz](LICENSE)
+<p align="center">
+  <strong><a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Installationspaket herunterladen</a></strong>
+  · <a href="CHANGELOG.md">Changelog</a>
+  · <a href="LICENSE">MIT-Lizenz</a>
+</p>
 
 <img src="docs/assets/overview-demo.gif" alt="Demo mit Druckerwechsel, Werkzeugübersicht und durchsuchbarer Rollenauswahl" width="850">
 
@@ -15,14 +19,15 @@ Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen 
 - **Automatische Abbuchung:** Verbrauch bei jedem Druckstartweg erfassen, wenn eine Rolle zugeordnet ist und die Firmware einen auswertbaren Extrusionszähler liefert. Das Erweiterungslog zeigt unter anderem Zuordnungen und Buchungen.
 - **Druckstart:** Über **Print with Spoolman** bei fehlenden Rollen nachfragen und optional jede Zuordnung vor dem Start bestätigen.
 - **Oberfläche:** Eigene Erweiterungsseite und Drucker-Tab auf Deutsch und Englisch, mit Prusa-Spulenmotiven für helle und dunkle Darstellung.
+
 <details>
 <summary>Installation, Update und Deinstallation</summary>
 
 Getestet mit Prusa Connect Local <code>0.1.0-beta.2</code>. Spoolman muss vom Prusa-Connect-Server erreichbar sein.
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.1.9 \
-  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.9.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.1.10 \
+  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.10.tar.gz -approve
 ```
 
 Unter **Einstellungen → Erweiterungen → Spoolman Connect** anschließend die Spoolman-Adresse speichern. Bei Docker das Archiv in den Container kopieren, den Befehl dort ausführen und den Container neu starten, sobald kein Druck läuft.
