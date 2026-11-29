@@ -8,7 +8,9 @@ Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen 
   · <a href="LICENSE">MIT-Lizenz</a>
 </p>
 
-<img src="docs/assets/overview-demo.gif" alt="Demo mit Druckerwechsel, Werkzeugübersicht und durchsuchbarer Rollenauswahl" width="850">
+<p align="center">
+  <img src="docs/assets/overview-v0.1.10.gif" alt="Demo mit Druckerwechsel, Werkzeugübersicht und durchsuchbarer Rollenauswahl" width="850">
+</p>
 
 ## Funktionen
 
