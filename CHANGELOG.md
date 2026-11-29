@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- Die Rollenauswahl schließt sich beim Klick außerhalb der Werkzeugaktionen.
+
 ## 0.1.10
 
 - Rollenauswahl direkt auf den Werkzeugkarten ohne zusätzliche Werkzeugleiste.

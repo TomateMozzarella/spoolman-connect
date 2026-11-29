@@ -14,6 +14,7 @@
   let quickDevice = $state('');
   let pickerSearch = $state('');
   let pickerInput = $state();
+  let pickerActions = $state();
   let details = $state();
   let detailId = $state(0);
   let selection = $state('');
@@ -77,6 +78,12 @@
   function changeSort(key) {
     descending = order === key ? !descending : false;
     order = key;
+  }
+
+  function dismissPickerOutside(event) {
+    if (!pickerKey || !pickerActions || event.composedPath().includes(pickerActions.parentElement)) return;
+    pickerKey = '';
+    quickDevice = '';
   }
 
   async function chooseFor(row, quick = false) {
@@ -214,6 +221,8 @@
 
   onMount(() => inventory.subscribe((snapshot) => { data = snapshot; }));
 </script>
+
+<svelte:window onpointerdown={dismissPickerOutside} />
 <section class="workspace">
   <header>
     <h1>Spoolman Connect</h1>
@@ -305,7 +314,7 @@
               <button class="release-button" type="button" onclick={() => save(row, 0)}
                 disabled={!row.spool_id || saving || positionsError || connection !== 'ready'}>{t('unassign')}</button>
               {#if pickerKey === key}
-                <div class="picker" aria-label={t('chooseSpool')}>
+                <div class="picker" bind:this={pickerActions} aria-label={t('chooseSpool')}>
                   {#if quickDevice === row.device}
                     <div class="quick-status"><strong>{t('quickAssign')}</strong>
                       <button type="button" onclick={() => { pickerKey = ''; quickDevice = ''; }}>{t('close')}</button>

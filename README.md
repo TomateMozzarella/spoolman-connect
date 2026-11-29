@@ -28,8 +28,8 @@ Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen 
 Getestet mit Prusa Connect Local <code>0.1.0-beta.2</code>. Spoolman muss vom Prusa-Connect-Server erreichbar sein.
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.1.10 \
-  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.10.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.1.11 \
+  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.11.tar.gz -approve
 ```
 
 Unter **Einstellungen → Erweiterungen → Spoolman Connect** anschließend die Spoolman-Adresse speichern. Bei Docker das Archiv in den Container kopieren, den Befehl dort ausführen und den Container neu starten, sobald kein Druck läuft.
