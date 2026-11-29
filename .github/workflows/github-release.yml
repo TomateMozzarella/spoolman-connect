@@ -1,0 +1,73 @@
+name: Build GitHub release
+
+on:
+  push:
+    branches: [main]
+    paths: [module.yaml, .github/workflows/github-release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version: //p' module.yaml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          archive="spoolman-connect-${version}.tar.gz"
+          git clone --depth 1 --branch v0.1.0-beta.2 https://github.com/prusa3d/prusa-connect.git .core
+          go test ./...
+          npm ci --prefix ui
+          node --test ui/print.test.mjs
+          npm run build --prefix ui
+          mkdir release
+          cp module.yaml openapi.json LICENSE PRUSA-CONNECT-LICENSE README.md CHANGELOG.md release/
+          cp -R ui/dist/ui release/ui
+          for platform in linux_amd64 linux_arm64 linux_arm darwin_amd64 darwin_arm64 windows_amd64 windows_arm64; do
+            target="release/spoolman-connect_$platform"
+            if [[ "$platform" == windows_* ]]; then target="$target.exe"; fi
+            CGO_ENABLED=0 GOOS="${platform%_*}" GOARCH="${platform#*_}" go build -trimpath -ldflags='-s -w' -o "$target" .
+          done
+          (
+            cd release
+            find . -type f -print0 | sort -z | xargs -0 sha256sum | sed 's#  \./#  #' > ../checksums.txt
+            mv ../checksums.txt .
+            tar -czf "../$archive" -- *
+          )
+          awk -v heading="## $version" '$0 == heading {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md > notes.md
+          test -s notes.md
+          echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "RELEASE_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Publish the GitHub download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$RELEASE_VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "$tag" "$RELEASE_ARCHIVE" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Spoolman Connect $RELEASE_VERSION" --notes-file notes.md --latest
+

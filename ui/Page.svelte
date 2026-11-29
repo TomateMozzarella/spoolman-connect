@@ -16,15 +16,18 @@
   let details = $state();
   let detailId = $state(0);
   let selection = $state('');
+  let printerChoice = $state('');
   let filters = $state({material:'', color:'', vendor:'', location:''});
   let assignmentFilter = $state('');
   let order = $state('id');
   let descending = $state(false);
   let visible = $derived(deviceId ? rows.filter((row) => row.device === deviceId) : rows);
   let printers = $derived([...Map.groupBy(visible, (row) => row.device).values()]);
+  let activeTools = $derived(printers.find((group) => group[0].device === printerChoice) ?? printers[0] ?? []);
+  let selectedTool = $derived(activeTools.find((row) => keyOf(row) === selection) ?? activeTools[0]);
   let placements = $derived(Map.groupBy(rows.filter((row) => row.spool_id > 0), (row) => row.spool_id));
-  let targets = $derived(visible.filter((row) => row.tool && row.pending_mm <= 0));
-  let target = $derived(targets.find((row) => keyOf(row) === selection) ?? (targets.length === 1 ? targets[0] : null));
+  let targets = $derived(activeTools.filter((row) => row.tool && row.pending_mm <= 0));
+  let target = $derived(selectedTool?.tool && selectedTool.pending_mm <= 0 ? selectedTool : null);
   let detail = $derived(spools.find((spool) => spool.id === detailId));
   let related = $derived(detail ? spools.filter((spool) => detail.filament.id ? spool.filament.id === detail.filament.id : spool.id === detailId) : []);
   let pickerResults = $derived(spools.filter((spool) => (!quickDevice || !placements.has(spool.id)) &&
@@ -163,6 +166,11 @@
     }
   }
 
+  function selectPrinter(device) {
+    printerChoice = device;
+    selectTarget('');
+  }
+
   function spoolLabel(spool) {
     return [`#${spool.id}`, spool.filament.vendor?.name, spool.filament.name, spool.filament.material,
       t('color_' + colorGroup(spool)), spool.filament.color_hex, spool.location].filter(Boolean).join(' · ');
@@ -233,10 +241,21 @@
     {#if connection === 'unavailable'}<p class="notice" role="status">{t('cached')}</p>{/if}
     {#if positionsError}<p role="alert">{t('positionsError')}</p>{/if}
     {#if writeError}<p role="alert">{writeError}</p>{/if}
-    <h2>{t('assignments')}</h2>
+    <div class="inventory-header">
+      <h2>{t('assignments')}</h2>
+      {#if printers.length > 1}
+        <label>{t('printer')}
+          <select class="printer-select" value={activeTools[0]?.device} onchange={(event) => selectPrinter(event.currentTarget.value)} disabled={saving}>
+            {#each printers as group (group[0].device)}
+              <option value={group[0].device}>{group[0].name || group[0].device}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+    </div>
     {#if !positionsError && visible.length === 0}<p class="muted">{t('empty')}</p>{/if}
-    <div class="printers" class:many={printers.length > 1} role="region" aria-label={t('assignments')}>
-      {#each printers as tools (tools[0].device)}
+    <div class="printers" role="region" aria-label={t('assignments')}>
+      {#each activeTools.length ? [activeTools] : [] as tools (tools[0].device)}
         {@const printer = tools[0]}
         {@const firstFree = nextFree(printer.device)}
         {@const releasable = tools.filter((tool) => tool.tool && tool.spool_id && !tool.pending_mm)}
@@ -255,13 +274,13 @@
           {#if tools.filter((tool) => tool.tool).length > 1}
             <div class="tool-picker" role="group" aria-label={t('target')}>
               {#each tools.filter((tool) => tool.tool) as tool (keyOf(tool))}
-                <button type="button" disabled={saving || positionsError || !!tool.pending_mm}
-                  aria-pressed={target && keyOf(target) === keyOf(tool)}
+                <button type="button" disabled={saving || positionsError}
+                  aria-pressed={selectedTool && keyOf(selectedTool) === keyOf(tool)}
                   onclick={() => selectTarget(keyOf(tool))}>{toolLabel(tool.tool)}</button>
               {/each}
             </div>
           {/if}
-          <div class="cards">
+          <div class="cards" class:compact={tools.length > 1}>
       {#each tools as row (keyOf(row))}
         {@const key = keyOf(row)}
         {@const selected = spools.find((spool) => spool.id === row.spool_id)}
@@ -327,7 +346,7 @@
         {#if targets.length}
           <label class="target">{t('target')}
             <select value={target ? keyOf(target) : ''} onchange={(event) => selectTarget(event.currentTarget.value)} disabled={saving}>
-              {#if targets.length > 1}<option value="">{t('selectTarget')}</option>{/if}
+              {#if !target}<option value="" disabled>{t('selectTarget')}</option>{/if}
               {#each targets as row (keyOf(row))}
                 <option value={keyOf(row)}>{row.name || row.device} · {toolLabel(row.tool)}</option>
               {/each}
@@ -426,7 +445,7 @@
 {#snippet spoolArt(filament)}
   <svg class="spool-art" viewBox="0 0 128 104" style:--filament={filament} aria-hidden="true">
     <ellipse cx="61" cy="91" rx="41" ry="4" fill="#171514" opacity=".22" />
-    <g transform="rotate(17 63 49)" stroke="var(--spool-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(13 0) scale(.8 1) rotate(17 63 49)" stroke="var(--spool-ink)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
       <ellipse cx="39" cy="48" rx="27" ry="38" fill="var(--spool-rim)" />
       <ellipse cx="39" cy="48" rx="21" ry="31" fill="var(--spool-shade)" />
       <path d="M38 19h42v58H38c-10-2-16-14-16-29s6-27 16-29Z" fill="var(--filament)" />
@@ -457,8 +476,12 @@
   progress { display: block; width: 100%; margin-top: .75rem; accent-color: var(--primary, #ff6b35); }
   .actions { justify-content: flex-start; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .8rem; align-items: start; }
+  .cards.compact { grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .55rem; }
+  .cards.compact article { gap: .4rem; padding: .65rem; }
+  .cards.compact .spool-face { grid-template-rows: 3.45rem repeat(3, 1.15rem); gap: .1rem; }
+  .cards.compact .spool-art { height: 3.45rem; width: 4.75rem; }
+  .cards.compact .card-actions button { font-size: .85rem; padding: .3rem .5rem; }
   .printers { display: grid; gap: .95rem; }
-  .printers.many { grid-auto-flow: column; grid-auto-columns: max(min(100%, 33rem), calc((100% - 2.85rem) / 4)); overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: .4rem; }
   .printer { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .9rem; min-width: 0; border: 1px solid var(--border, #777); border-radius: .65rem; padding: .8rem; scroll-snap-align: start; }
   .printer-heading, .quick-status { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
   .printer-heading { flex-direction: column; justify-content: center; align-items: center; align-self: center; text-align: center; padding: .55rem; }

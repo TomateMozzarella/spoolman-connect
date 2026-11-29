@@ -1,8 +1,11 @@
 name: Publish to Prusa Connect Marketplace
 on:
   workflow_dispatch:
-  release:
-    types: [published]
+    inputs:
+      submit:
+        description: Submit this release tag to Prusa for review
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,8 +18,8 @@ jobs:
     with:
       path: .
       core-ref: v0.1.0-beta.2
-      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
-      check-version: ${{ github.event_name == 'release' }}
+      dry-run: ${{ !inputs.submit }}
+      check-version: ${{ inputs.submit }}
       bundle-command: npm ci --prefix ui && npm run build --prefix ui
     secrets:
       PRUSA_CONNECT_EXTENSION_SIGNING_KEY: ${{ secrets.PRUSA_CONNECT_EXTENSION_SIGNING_KEY }}

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+
+- Druckerwahl mit kompakten Werkzeugkarten für alle Positionen des ausgewählten Druckers.
+- Schlankere Spulenillustration mit unveränderter Kartenhöhe.
+- Kürzere öffentliche Dokumentation mit direktem Download und sichtbarer Lizenz.
+- GitHub Releases enthalten das installierbare Archiv und die Änderungen der jeweiligen Version.
+
 ## 0.1.7
 
 - Einheitlicher Name „Spoolman Connect“ in Navigation und Überschrift.

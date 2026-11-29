@@ -80,6 +80,7 @@
   "printRefused": "Der Drucker hat den Start abgelehnt.",
   "releaseAll": "Alle Zuordnungen lösen",
   "confirmReleaseAll": "Alle lösbaren Zuordnungen dieses Druckers entfernen? Offene Buchungen bleiben erhalten.",
-  "partiallyReleased": "Einige Zuordnungen konnten nicht gelöst werden. Die Ansicht wurde aktualisiert."
+  "partiallyReleased": "Einige Zuordnungen konnten nicht gelöst werden. Die Ansicht wurde aktualisiert.",
+  "printer": "Drucker"
 }
 

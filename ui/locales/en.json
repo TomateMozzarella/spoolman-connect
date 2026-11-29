@@ -80,6 +80,7 @@
   "printRefused": "The printer refused to start.",
   "releaseAll": "Unassign all",
   "confirmReleaseAll": "Remove all eligible assignments from this printer? Unresolved bookings are kept.",
-  "partiallyReleased": "Some assignments could not be removed. The view has been refreshed."
+  "partiallyReleased": "Some assignments could not be removed. The view has been refreshed.",
+  "printer": "Printer"
 }
 
