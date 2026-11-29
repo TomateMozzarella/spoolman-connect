@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.14
+
+- Keep inventory column widths and row heights stable when assigning spools and label the printer column **Printer**.
+- Document how to move assignments from a local installation to the Marketplace edition.
+
 ## 0.1.13
 
 - Package the Prusa license notice inside the spool artwork bundle so the Marketplace accepts the release layout.

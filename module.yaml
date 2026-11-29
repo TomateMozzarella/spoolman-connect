@@ -2,7 +2,7 @@ name: spoolman-connect
 title: Spoolman Connect
 summary: Assign Spoolman reels to printer tools and deduct measured filament usage.
 kind: sink
-version: 0.1.13
+version: 0.1.14
 license: MIT
 contract_major: 1
 needs:

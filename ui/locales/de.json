@@ -70,7 +70,7 @@
   "noPermission": "Dir fehlt die Berechtigung für diese Zuordnung.",
   "assignmentChanged": "Die Zuordnung konnte so nicht gespeichert werden. Aktualisiere die Ansicht und versuche es erneut.",
   "quickAssign": "Freie Werkzeuge belegen",
-  "mountedAt": "Am Drucker",
+  "mountedAt": "Drucker",
   "notAssigned": "Nicht zugeordnet",
   "noTools": "Keine Werkzeuge gemeldet",
   "printingWithoutSpool": "Druck läuft ohne zugeordnete Spoolman-Rolle.",

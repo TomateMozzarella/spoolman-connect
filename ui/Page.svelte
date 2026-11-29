@@ -393,13 +393,13 @@
             <tbody>
               {#each filtered as spool (spool.id)}
                 <tr>
-                  <td class="id-cell">#{spool.id}</td>
+                  <td>#{spool.id}</td>
                   <td class="filament-cell"><button type="button" class="filament-link" onclick={() => showDetails(spool)}><span class="swatch" style:background={color(spool)}></span>{spool.filament.name}<span class="link-glyph" aria-hidden="true">↗</span></button></td>
                   <td>{spool.filament.material || '—'}</td>
                   <td>{spool.filament.vendor?.name || '—'}</td>
                   <td>{weight(spool.remaining_weight)}</td>
                   <td>{spool.location || '—'}</td>
-                  <td class:muted={!placements.has(spool.id)}>{placementLabel(spool)}</td>
+                  <td class:muted={!placements.has(spool.id)} title={placementLabel(spool)}>{placementLabel(spool)}</td>
                   <td class="assignment-cell"><button type="button" disabled={!target || target.spool_id === spool.id || saving || positionsError || connection !== 'ready'}
                     aria-label={`${t('assign')} ${spool.filament.name} #${spool.id}`}
                     onclick={() => target && save(target, spool.id)}>{t(target?.spool_id === spool.id ? 'assigned' : 'assign')}</button></td>
@@ -520,7 +520,7 @@
   .options { max-height: 15rem; overflow: auto; }
   .options li + li { margin-top: .25rem; }
   .options button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: .5rem; text-align: start; }
-  .assignment-cell, .id-cell { width: 1%; white-space: nowrap; }
+  .assignment-cell button { white-space: nowrap; }
   .assignment-cell { text-align: center; }
   .assignment-cell button { width: 8rem; }
   td.filament-cell { padding: 0; }
@@ -543,7 +543,14 @@
   .related li { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: .35rem .7rem; padding: .55rem 0; border-bottom: 1px solid var(--border, #777); }
   .related li .muted, .related progress { grid-column: 1 / -1; margin: 0; }
   .table-scroll { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; text-align: left; }
+  table { width: 100%; min-width: 59rem; table-layout: fixed; border-collapse: collapse; text-align: left; }
+  th:nth-child(1) { width: 5.25rem; }
+  th:nth-child(3) { width: 5.5rem; }
+  th:nth-child(5) { width: 6.75rem; }
+  th:nth-child(6) { width: 7rem; }
+  th:nth-child(7) { width: 12rem; }
+  th:nth-child(8) { width: 9.6rem; }
+  th, td, .filament-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   th, td { padding: .65rem .8rem; border-bottom: 1px solid var(--border, #777); }
   th { font-size: .82rem; background: var(--muted, transparent); }
   tr:last-child td { border-bottom: 0; }

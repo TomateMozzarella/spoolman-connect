@@ -70,7 +70,7 @@
   "noPermission": "You do not have permission to make this assignment.",
   "assignmentChanged": "Could not save this assignment. Refresh the view and try again.",
   "quickAssign": "Fill empty tools",
-  "mountedAt": "On printer",
+  "mountedAt": "Printer",
   "notAssigned": "Unassigned",
   "noTools": "No tools reported",
   "printingWithoutSpool": "Printing without an assigned Spoolman spool.",
