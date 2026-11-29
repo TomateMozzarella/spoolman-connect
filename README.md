@@ -1,42 +1,42 @@
 # Spoolman Connect
 
-Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen einzelnen Drucker, mehrere Werkzeuge und MMU-Slots.
+Manage Spoolman reels and track filament usage directly in Prusa Connect Local. Works with single-tool printers, toolchangers, and MMU slots.
 
 <p align="center">
-  <strong><a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Installationspaket herunterladen</a></strong>
+  <strong><a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Download the installation package</a></strong>
   · <a href="CHANGELOG.md">Changelog</a>
-  · <a href="LICENSE">MIT-Lizenz</a>
+  · <a href="LICENSE">MIT License</a>
 </p>
 
 <p align="center">
-  <img src="docs/assets/overview-v0.1.10.gif" alt="Demo mit Druckerwechsel, Werkzeugübersicht und durchsuchbarer Rollenauswahl" width="850">
+  <img src="docs/assets/overview-v0.1.10.gif" alt="Demo showing printer selection, tool cards, and the searchable spool picker" width="850">
 </p>
 
-## Funktionen
+## Features
 
-- **Drucker und Werkzeuge:** Drucker wechseln und alle Extruder oder MMU-Slots des gewählten Druckers auf einen Blick sehen. Bei INDX richtet sich die Werkzeugansicht nach den Positionen, die Prusa Connect meldet.
-- **Rollenzuordnung:** Direkt am Werkzeug nach einer Rolle suchen, freie Werkzeuge nacheinander belegen und Zuordnungen einzeln oder pro Drucker lösen.
-- **Bestand:** Nach Material, Farbe, Hersteller, Lagerort und Zuordnung filtern. Restgewicht und zugehörigen Drucker samt Werkzeug ablesen.
-- **Filamentdetails:** Drucktemperaturen, Durchmesser, Dichte und weitere Rollen desselben Filaments anzeigen, sofern die Daten in Spoolman hinterlegt sind.
-- **Automatische Abbuchung:** Verbrauch bei jedem Druckstartweg erfassen, wenn eine Rolle zugeordnet ist und die Firmware einen auswertbaren Extrusionszähler liefert. Das Erweiterungslog zeigt unter anderem Zuordnungen und Buchungen.
-- **Filamentprüfung:** Im Druckdialog für Dateien im Server-Speicher Bedarf und Restgewicht pro belegtem G-Code-Werkzeug prüfen. Fehlende Zuordnungen und zu wenig Filament werden angezeigt. Die Prüfung ist ein Hinweis im Dialog.
-- **Druckstart:** Über **Print with Spoolman** bei fehlenden Rollen nachfragen und optional jede Zuordnung vor dem Start bestätigen.
-- **Oberfläche:** Eigene Erweiterungsseite und Drucker-Tab auf Deutsch und Englisch, mit Prusa-Spulenmotiven für helle und dunkle Darstellung.
+- **Printers and tools.** Switch between printers and see all reported tools of the selected printer at once. On INDX printers, the layout follows the positions reported by Prusa Connect.
+- **Spool assignments.** Search for a spool right from a tool card, fill empty tools in sequence, and clear assignments individually or for a whole printer.
+- **Inventory.** Filter by material, color, manufacturer, location, and assignment status. See each spool's remaining weight and where it is assigned.
+- **Filament details.** View print temperatures, diameter, density, and other spools of the same filament when available in Spoolman.
+- **Automatic usage tracking.** Record consumption regardless of how a print starts when a spool is assigned and the firmware reports a supported extrusion counter. The extension log records assignments and usage.
+- **Filament check.** The print dialog for files on server storage compares the estimated filament use of each G-code tool with its spool's remaining weight. It flags missing assignments and insufficient filament so you can decide whether to proceed.
+- **Print with Spoolman.** The file action asks when a spool is missing and can optionally ask you to confirm assigned spools before starting.
+- **Interface.** A dedicated extension page and printer tab in English and German, with Prusa spool illustrations for light and dark themes.
 
 <details>
-<summary>Installation, Update und Deinstallation</summary>
+<summary>Install, update, and uninstall</summary>
 
-Getestet mit Prusa Connect Local <code>0.1.0-beta.2</code>. Spoolman muss vom Prusa-Connect-Server erreichbar sein.
+Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. The Prusa Connect server needs access to your Spoolman instance.
 
 ```sh
 prusa-connect module add github.com/local/spoolman-connect@0.1.12 \
-  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.12.tar.gz -approve
+  -config /path/to/config.yaml -from /path/to/spoolman-connect-0.1.12.tar.gz -approve
 ```
 
-Unter **Einstellungen → Erweiterungen → Spoolman Connect** anschließend die Spoolman-Adresse speichern. Bei Docker das Archiv in den Container kopieren, den Befehl dort ausführen und den Container neu starten, sobald kein Druck läuft.
+Enter your Spoolman address under **Settings → Extensions → Spoolman Connect**. For Docker, copy the archive into the container, run the installation command there, and restart the container when no print is running.
 
-Für ein Update den gleichen Modulpfad mit der neuen Versionsnummer und dem neuen Archiv verwenden. Zum Deinstallieren in den Erweiterungseinstellungen **Entfernen** wählen.
+To update, use the same module path with the new version and archive. To uninstall, select **Remove** in the extension settings.
 
 </details>
 
-Built on Prusa Connect by Prusa Research. Für das eingebundene Prusa-SDK und die Spulen-SVGs aus der Prusa-Materials-Erweiterung gelten die [Prusa-Lizenzbedingungen](PRUSA-CONNECT-LICENSE). Mit Unterstützung von OpenAI Codex entwickelt.
+Built on Prusa Connect by Prusa Research. The bundled Prusa SDK and the spool SVGs from Prusa's Materials extension are covered by the [Prusa license terms](PRUSA-CONNECT-LICENSE). Developed with help from OpenAI Codex.

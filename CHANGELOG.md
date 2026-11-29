@@ -2,46 +2,46 @@
 
 ## 0.1.12
 
-- Prüfung des Filamentbedarfs pro G-Code-Werkzeug im Druckdialog für Dateien im Server-Speicher.
+- Added a per-G-code-tool filament check to the print dialog for files on server storage.
 
 ## 0.1.11
 
-- Die Rollenauswahl schließt sich beim Klick außerhalb der Werkzeugaktionen.
+- The spool picker closes when you click outside the tool actions.
 
 ## 0.1.10
 
-- Rollenauswahl direkt auf den Werkzeugkarten ohne zusätzliche Werkzeugleiste.
-- Die durchsuchbare Auswahl klappt über den Inhalt und hält die Karten und den Bestand an ihrer Position.
-- Mehr Platz für das Restgewicht auf kompakten Werkzeugkarten.
+- Moved spool selection onto the tool cards and removed the separate tool toolbar.
+- The searchable picker opens over the page without moving the tool cards or inventory.
+- Added more room for remaining weight on compact tool cards.
 
 ## 0.1.9
 
-- Originale Prusa-Spulenmotive für helle und dunkle Darstellung.
-- Animierte Übersicht und erweiterte Funktionsliste in der README.
+- Added the original Prusa spool illustrations for light and dark themes.
+- Added an animated overview and expanded the feature list in the README.
 
 ## 0.1.8
 
-- Druckerwahl mit kompakten Werkzeugkarten für alle Positionen des ausgewählten Druckers.
-- Schlankere Spulenillustration mit unveränderter Kartenhöhe.
-- Kürzere öffentliche Dokumentation mit direktem Download und sichtbarer Lizenz.
-- GitHub Releases enthalten das installierbare Archiv und die Änderungen der jeweiligen Version.
+- Added a printer selector and compact cards for all tools on the selected printer.
+- Slimmed down the spool illustration while keeping the cards the same height.
+- Simplified the public documentation and made the download and license easier to find.
+- GitHub Releases now include the installation archive and version-specific release notes.
 
 ## 0.1.7
 
-- Einheitlicher Name „Spoolman Connect“ in Navigation und Überschrift.
-- Neue Spulenillustration, gleich hohe Karten mit und ohne Rollenzuordnung und kräftigere Auswahlmarkierung.
-- Zuordnungsfilter und Werkzeugauswahl oberhalb der Karten, synchron zur Tabelle.
+- Unified the navigation and page title under the name Spoolman Connect.
+- Updated the spool illustration, kept occupied and empty cards the same height, and made the selection outline clearer.
+- Added an assignment filter and synchronized the tool selector with the inventory table.
 
 ## 0.1.6
 
-- Druckerbilder vertikal zentriert und mehrere Drucker nebeneinander scrollbar.
-- Werkzeugauswahl an Karte und Tabelle synchronisiert. Einzelne oder alle lösbaren Zuordnungen eines Druckers entfernen.
-- Dezentere Spulenillustration und Rückmeldung über die Werkzeugkarte und Tabellenzeile.
-- Projektseite und Dokumentation für Installation, Update und Deinstallation überarbeitet.
+- Vertically centered printer images and added horizontal scrolling for multiple printers.
+- Synchronized tool selection between cards and the inventory table. Added controls to clear individual or all eligible assignments on a printer.
+- Refined the spool illustration and added feedback on the tool card and inventory row.
+- Updated the project page and installation, update, and removal instructions.
 
 ## 0.1.5
 
-- Druckerbild links, Werkzeugkarten daneben und überarbeitete Spulenillustration.
-- Filamentdetails öffnen über das Symbol in der Namenszelle und schließen auch per Klick auf die abgedunkelte Fläche.
-- Druckdateien über „Print with Spoolman“ starten, mit optionaler Rollenbestätigung vor dem Start.
-- Die offene Weboberfläche meldet erkannte Drucke ohne Rollenzuordnung.
+- Moved the printer image to the left of the tool cards and updated the spool illustration.
+- Added a details icon to the filament name cell and made the details dialog dismissible by clicking the backdrop.
+- Added **Print with Spoolman** with optional spool confirmation before starting.
+- Added a warning in the web interface when a print is detected on a printer without an assigned spool.

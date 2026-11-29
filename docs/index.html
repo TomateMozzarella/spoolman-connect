@@ -1,51 +1,51 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Spoolman-Rollen und Filamentverbrauch in Prusa Connect Local.">
+  <meta name="description" content="Manage Spoolman reels and track filament usage in Prusa Connect Local.">
   <title>Spoolman Connect</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
   <header>
-    <p class="context">Erweiterung für Prusa Connect Local</p>
+    <p class="context">Extension for Prusa Connect Local</p>
     <h1>Spoolman Connect</h1>
-    <p class="lead">Die passende Rolle auswählen, Restgewicht sehen und gemessenen Verbrauch in Spoolman buchen.</p>
-    <nav aria-label="Projekt">
-      <a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Installationspaket herunterladen</a>
+    <p class="lead">Choose the right spool, see how much filament is left, and record measured usage in Spoolman.</p>
+    <nav aria-label="Project">
+      <a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Download the installation package</a>
       <a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/CHANGELOG.md">Changelog</a>
     </nav>
   </header>
-  <figure><img src="assets/overview-v0.1.10.gif" alt="Spoolman Connect mit Druckerwahl und Werkzeugansicht" fetchpriority="high"></figure>
-  <section aria-label="Funktionen">
+  <figure><img src="assets/overview-v0.1.10.gif" alt="Spoolman Connect showing printer selection and tool cards" fetchpriority="high"></figure>
+  <section aria-label="Features">
     <div class="features">
-      <div><h2>Drucker und Werkzeug</h2><p>Ein Drucker im Fokus. Alle gemeldeten Werkzeuge bleiben als kompakte Karten sichtbar, auch bei MMU und INDX.</p></div>
-      <div><h2>Rollenbestand</h2><p>Suche und Filter, Zuordnungen und technische Filamentdaten direkt in Prusa Connect.</p></div>
-      <div><h2>Verbrauch</h2><p>Automatische Abbuchung mit auswertbarem Firmware-Zähler. Optionale Rollenprüfung über „Print with Spoolman“.</p></div>
+      <div><h2>Printers and tools</h2><p>See all reported tools for the selected printer in compact cards, including MMU and INDX positions.</p></div>
+      <div><h2>Spool inventory</h2><p>Search and filter spools, assign them to tools, and see filament details in Prusa Connect.</p></div>
+      <div><h2>Filament usage</h2><p>Compare per-tool estimates with remaining spool weight in the print dialog for server-stored files. Record usage automatically when the printer reports a supported counter.</p></div>
     </div>
-    <details><summary>Ansichten und Animationen</summary>
+    <details><summary>Screenshots and demos</summary>
       <div class="gallery">
-        <figure><img src="assets/multi-tool.png" alt="Werkzeugauswahl an einem Beispieldrucker" loading="lazy"><figcaption>Werkzeugansicht</figcaption></figure>
-        <figure><img src="assets/details.png" alt="Technische Daten und Spulenillustration" loading="lazy"><figcaption>Filamentdetails</figcaption></figure>
+        <figure><img src="assets/multi-tool.png" alt="Tool selection on a simulated printer" loading="lazy"><figcaption>Tool cards</figcaption></figure>
+        <figure><img src="assets/details.png" alt="Filament specifications and a spool illustration" loading="lazy"><figcaption>Filament details</figcaption></figure>
       </div>
-      <p><a href="assets/assignment.gif">Rollenzuordnung als GIF</a> · <a href="assets/details.gif">Filamentdetails als GIF</a></p>
+      <p><a href="assets/assignment.gif">Spool assignment GIF</a> · <a href="assets/details.gif">Filament details GIF</a></p>
     </details>
   </section>
-  <section aria-label="Installation und Wartung">
+  <section aria-label="Installation and maintenance">
     <details>
-      <summary>Installation, Update und Deinstallation</summary>
-      <p>Getestet mit Prusa Connect Local <code>0.1.0-beta.2</code>. Lade das Release-Archiv herunter. Beispiel für den offiziellen Docker-Container:</p>
+      <summary>Install, update, and uninstall</summary>
+      <p>Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Download the release archive and run these commands if you use the official Docker container.</p>
       <pre><code>docker cp spoolman-connect-0.1.12.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.12.tar.gz
 docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.12 -config /config/config.yaml -from /tmp/spoolman-connect-0.1.12.tar.gz -approve
 docker restart prusa_connect</code></pre>
-      <p>Die Spoolman-Adresse unter <strong>Einstellungen → Erweiterungen → Spoolman Connect</strong> speichern. Für ein Update Archiv und Versionsnummer ersetzen und denselben Modulpfad verwenden. Zum Deinstallieren <strong>Entfernen</strong> wählen. Den Container erst neu starten, wenn kein Druck läuft.</p>
+      <p>Enter your Spoolman address under <strong>Settings → Extensions → Spoolman Connect</strong>. To update, use the new archive and version with the same module path. To uninstall, choose <strong>Remove</strong>. Restart the container when no print is running.</p>
     </details>
   </section>
   <footer>
-    <p><a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/LICENSE">MIT-Lizenz</a> für den Erweiterungscode. Für das verlinkte Prusa-SDK gelten die SDK-Lizenzbedingungen.</p>
-    <p>Unabhängiges Projekt. Basiert auf Prusa Connect von Prusa Research. Mit Unterstützung von OpenAI Codex entwickelt.</p>
+    <p>The extension code is covered by the <a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/LICENSE">MIT License</a>. The Prusa SDK and spool illustrations are covered by the <a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/PRUSA-CONNECT-LICENSE">Prusa license terms</a>.</p>
+    <p>An independent project built on Prusa Connect by Prusa Research. Developed with help from OpenAI Codex.</p>
   </footer>
 </main>
 </body>
