@@ -1,0 +1,58 @@
+name: spoolman-connect
+title: Spoolman Connect
+summary: Assign Spoolman reels to printer tools and deduct measured filament usage.
+kind: sink
+version: 0.1.7
+license: MIT
+contract_major: 1
+needs:
+  data: true
+require:
+  core: ">=0.1.0-beta.2"
+  core-device.list: "*"
+  core-device.get: "*"
+  core-access.check: "*"
+openapi: openapi.json
+platforms:
+  - linux_amd64
+  - linux_arm64
+  - linux_arm
+  - darwin_amd64
+  - darwin_arm64
+  - windows_amd64
+  - windows_arm64
+permissions:
+  - observe
+checks:
+  - operate
+options:
+  - key: confirm_spool_before_print
+    type: bool
+    default: "false"
+    summary: Confirm the assigned reels before starting a job with the Print with Spoolman file action.
+  - key: spoolman_url
+    type: string
+    default: ""
+    summary: Spoolman address and port, for example spoolman:7912 or https://spoolman.example.net.
+egress:
+  - option: spoolman_url
+    ports: [80, 443, 7912, 8000]
+    why: Reads the local Spoolman inventory and records filament consumption.
+    sends: Spool ID and consumed filament length in millimetres.
+ui:
+  entry: ui/index.js
+  library: ">=0.1.0 <1.0.0"
+  contributes:
+    pages:
+      - path: spools
+        title: Spoolman Connect
+        icon: layers
+    device_tab:
+      - id: spools
+        title: Spoolman Connect
+    device_file_action:
+      - id: print-spoolman
+        title: Print with Spoolman
+        icon: printer
+        file_types: [".bgcode", ".gcode", ".gco", ".g"]
+

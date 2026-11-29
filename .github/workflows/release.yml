@@ -1,0 +1,23 @@
+name: Publish to Prusa Connect Marketplace
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  publish:
+    uses: prusa3d/prusa-connect-marketplace-publish/.github/workflows/publish.yml@v1
+    with:
+      path: .
+      core-ref: v0.1.0-beta.2
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+      check-version: ${{ github.event_name == 'release' }}
+      bundle-command: npm ci --prefix ui && npm run build --prefix ui
+    secrets:
+      PRUSA_CONNECT_EXTENSION_SIGNING_KEY: ${{ secrets.PRUSA_CONNECT_EXTENSION_SIGNING_KEY }}
+

@@ -1,0 +1,5 @@
+/.core/
+/ui/node_modules/
+/ui/dist/
+*.pem
+

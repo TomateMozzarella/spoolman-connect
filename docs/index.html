@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Spoolman-Rollen in Prusa Connect Local auswählen, zuordnen und automatisch abrechnen.">
+  <title>Spoolman Connect</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <p class="context">Erweiterung für Prusa Connect Local</p>
+      <h1>Spoolman Connect</h1>
+      <p class="lead">Dein Rollenbestand direkt am Drucker. Filament zuordnen, Restgewicht prüfen und den gemessenen Verbrauch in Spoolman buchen.</p>
+      <nav aria-label="Projekt"><a href="#installation">Installation</a><a href="#workflow">Funktionen</a><a href="#maintenance">Update und Deinstallation</a><a href="https://github.com/TomateMozzarella/spoolman-connect">GitHub</a></nav>
+    </header>
+    <figure class="hero">
+      <img src="assets/overview.png" alt="Druckerübersicht mit CORE One, XL und zugeordneten Spoolman-Rollen" width="1250" height="850">
+    </figure>
+    <section id="workflow">
+      <h2>Rolle auswählen und drucken</h2>
+      <div class="features">
+        <div><h3>Pro Werkzeug</h3><p>Suche eine Rolle direkt an der Werkzeugkarte oder wähle das Ziel über dem Bestand. Beides verwendet dieselbe Werkzeugauswahl. Für mehrere Werkzeuge gibt es Schnellzuordnung und gemeinsames Lösen pro Drucker.</p></div>
+        <div><h3>Mit kurzer Prüfung</h3><p>„Print with Spoolman“ im Dateimenü kann die zugeordneten Rollen vor dem Start bestätigen lassen.</p></div>
+        <div><h3>Gemessener Verbrauch</h3><p>Mit zugeordneter Rolle und auswertbarem Firmware-Zähler bucht die Erweiterung bei jedem Startweg, auch über den normalen Print-Button.</p></div>
+      </div>
+      <div class="gallery">
+        <figure><img src="assets/multi-tool.png" alt="Prusa XL mit mehreren Werkzeugkarten und Werkzeugauswahl" loading="lazy"><figcaption>Werkzeuge direkt am Drucker auswählen</figcaption></figure>
+        <figure><img src="assets/multi-printer.png" alt="Vier Drucker nebeneinander, weitere Drucker nach rechts scrollbar" loading="lazy"><figcaption>Mehrere Drucker in der Übersicht</figcaption></figure>
+        <figure><img src="assets/details.png" alt="Filamentdetails mit Spulenillustration und technischen Angaben" loading="lazy">
+          <figcaption><details><summary>Filamentdetails als GIF</summary><img src="assets/details.gif" alt="Ablauf vom Rollenbestand zu den Filamentdetails" loading="lazy"></details></figcaption>
+        </figure>
+        <figure>
+          <img src="assets/picker.png" alt="Durchsuchbare Auswahl an der Druckerkarte" loading="lazy">
+          <figcaption><details><summary>Rollenzuordnung als GIF</summary><img src="assets/assignment.gif" alt="Ablauf von der Rollensuche bis zur Zuordnung" loading="lazy"></details></figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="installation">
+      <h2>Lokal installieren</h2>
+      <p>Für Prusa Connect Local <code>0.1.0-beta.2</code> gebaut. Das Release-Archiv auf den Prusa-Connect-Host kopieren und mit dessen Konfiguration installieren.</p>
+      <pre><code>prusa-connect module add github.com/local/spoolman-connect@0.1.7 +  -config /pfad/zur/config.yaml +  -from /pfad/zu/spoolman-connect-0.1.7.tar.gz -approve</code></pre>
+      <p>Danach unter <strong>Einstellungen → Erweiterungen → Spoolman</strong> die erreichbare Spoolman-Adresse eintragen. Die Oberfläche ist auf Deutsch und Englisch verfügbar.</p>
+      <details>
+        <summary>Installation mit Docker</summary>
+        <p>Die Befehle verwenden den offiziellen Containernamen und Konfigurationspfad. Lege das Release-Archiv in den aktuellen Ordner. Starte den Container neu, sobald kein Druck läuft.</p>
+        <pre><code>docker cp spoolman-connect-0.1.7.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.7.tar.gz
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.7 +  -config /config/config.yaml -from /tmp/spoolman-connect-0.1.7.tar.gz -approve
+docker restart prusa_connect</code></pre>
+      </details>
+    </section>
+    <section id="maintenance">
+      <h2>Update und Deinstallation</h2>
+      <h3>Version aktualisieren</h3>
+      <p>Führe die Installationsschritte mit dem neuen Archiv und der neuen Versionsnummer aus. Verwende dabei denselben Modulpfad wie bei der Erstinstallation, damit Prusa Connect das vorhandene Modul ersetzt. Die gespeicherte Spoolman-Adresse und die Zuordnungen bleiben im Datenvolume.</p>
+      <h3>Erweiterung entfernen</h3>
+      <p>In Prusa Connect unter <strong>Einstellungen → Erweiterungen → Spoolman → Entfernen</strong> entfernen. Alternativ geht es im offiziellen Docker-Container mit:</p>
+      <pre><code>docker exec prusa_connect /prusa_connect module remove sink:spoolman-connect -config /config/config.yaml
+docker restart prusa_connect</code></pre>
+      <p>Die Deinstallation entfernt die Erweiterung aus Prusa Connect. Das Modul-Datenverzeichnis bleibt für eine spätere Installation erhalten. Die Spoolman-Datenbank wird dabei nicht verändert.</p>
+    </section>
+    <footer>
+      <p>Unabhängiges Projekt. Basiert auf Prusa Connect von Prusa Research. Der Erweiterungscode steht unter MIT. Für das eingebundene Prusa-SDK gelten die Bedingungen in <code>PRUSA-CONNECT-LICENSE</code> im Repository.</p>
+      <p>Mit Unterstützung von OpenAI Codex entwickelt. KI hat beim Entwurf, beim Code, den Tests und der Dokumentation mitgewirkt.</p>
+    </footer>
+  </main>
+</body>
+</html>
+

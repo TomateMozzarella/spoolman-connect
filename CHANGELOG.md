@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.7
+
+- Einheitlicher Name „Spoolman Connect“ in Navigation und Überschrift.
+- Neue Spulenillustration, gleich hohe Karten mit und ohne Rollenzuordnung und kräftigere Auswahlmarkierung.
+- Zuordnungsfilter und Werkzeugauswahl oberhalb der Karten, synchron zur Tabelle.
+
+## 0.1.6
+
+- Druckerbilder vertikal zentriert und mehrere Drucker nebeneinander scrollbar.
+- Werkzeugauswahl an Karte und Tabelle synchronisiert. Einzelne oder alle lösbaren Zuordnungen eines Druckers entfernen.
+- Dezentere Spulenillustration und Rückmeldung über die Werkzeugkarte und Tabellenzeile.
+- Projektseite und Dokumentation für Installation, Update und Deinstallation überarbeitet.
+
+## 0.1.5
+
+- Druckerbild links, Werkzeugkarten daneben und überarbeitete Spulenillustration.
+- Filamentdetails öffnen über das Symbol in der Namenszelle und schließen auch per Klick auf die abgedunkelte Fläche.
+- Druckdateien über „Print with Spoolman“ starten, mit optionaler Rollenbestätigung vor dem Start.
+- Die offene Weboberfläche meldet erkannte Drucke ohne Rollenzuordnung.
+

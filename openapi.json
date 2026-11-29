@@ -1,0 +1,71 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Spoolman",
+    "version": "0.1.7",
+    "description": "Inventory, tool assignments and consumption reconciliation."
+  },
+  "paths": {
+    "/print-policy": {
+      "get": {
+        "operationId": "spoolman-print-policy",
+        "summary": "Read the print confirmation preference",
+        "description": "Returns the confirmation preference for the Spoolman printer file action.",
+        "responses": {"200": {"description": "The current preference.", "content": {"application/json": {"schema": {"type":"object","properties":{"confirm":{"type":"boolean"}}}}}}}
+      }
+    },
+    "/spools": {
+      "get": {
+        "operationId": "list-spoolman-spools",
+        "summary": "List active reels",
+        "description": "Returns the active inventory from the configured Spoolman instance.",
+        "responses": {"200": {"$ref": "#/components/responses/Rows"}}
+      }
+    },
+    "/positions": {
+      "get": {
+        "operationId": "list-spoolman-positions",
+        "summary": "List printer positions",
+        "description": "Shows spool assignments and unresolved bookings for visible tools.",
+        "responses": {"200": {"$ref": "#/components/responses/Rows"}}
+      },
+      "post": {
+        "operationId": "change-spoolman-position",
+        "summary": "Change the assignment or acknowledge an unresolved booking",
+        "description": "Requires permission to operate the printer. Acknowledge only after checking the booking in Spoolman.",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["device", "tool"],
+            "properties": {
+              "device": {"type": "string"},
+              "tool": {"type": "string"},
+              "spool_id": {"type": "integer", "minimum": 0},
+              "resolve": {"type": "boolean"},
+              "version": {"type": "integer", "minimum": 0}
+            }
+          }}}
+        },
+        "responses": {
+          "200": {
+            "description": "The change was saved.",
+            "content": {"application/json": {"schema": {
+              "type": "object",
+              "properties": {"saved": {"type": "boolean"}}
+            }}}
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Rows": {
+        "description": "The requested records.",
+        "content": {"application/json": {"schema": {"type": "array", "items": {"type": "object"}}}}
+      }
+    }
+  }
+}
+
