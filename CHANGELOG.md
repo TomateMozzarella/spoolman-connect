@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13
+
+- Package the Prusa license notice inside the spool artwork bundle so the Marketplace accepts the release layout.
+
 ## 0.1.12
 
 - Added a per-G-code-tool filament check to the print dialog for files on server storage.
