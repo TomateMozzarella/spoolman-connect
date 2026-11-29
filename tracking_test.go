@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -77,6 +78,21 @@ func TestFeederReportsSlotsInsteadOfParent(t *testing.T) {
 	}})
 	if len(tools) != 2 || tools[0].ID != "0.0" || tools[1].ID != "0.1" {
 		t.Fatalf("expected the two slots without their parent: %#v", tools)
+	}
+}
+
+func TestGCodeToolsRespectsFeederAndExplicitMapping(t *testing.T) {
+	tree := connectorapi.ReadTools(map[string]json.RawMessage{
+		connectorapi.ToolPath("0", connectorapi.FeederSlotCount): json.RawMessage("2"),
+		connectorapi.ToolPath("0.0", connectorapi.OdometerE):     json.RawMessage("15"),
+		connectorapi.ToolPath("0.1", connectorapi.OdometerE):     json.RawMessage("80"),
+	})
+	if got := gcodeTools(tree, "0.1"); !slices.Equal(got, []int{1}) {
+		t.Fatalf("default feeder slot: got %v, want [1]", got)
+	}
+	tree.GCodeToolMap = map[int]connectorapi.ToolID{1: "0.0", 4: "0.1"}
+	if got := gcodeTools(tree, "0.1"); !slices.Equal(got, []int{4}) {
+		t.Fatalf("overridden feeder slot: got %v, want [4]", got)
 	}
 }
 
@@ -161,4 +177,3 @@ func TestReadMultipleTools(t *testing.T) {
 		t.Fatalf("unexpected tool list: %#v", tools)
 	}
 }
-

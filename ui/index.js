@@ -1,4 +1,5 @@
 import Page from './page.js';
+import Preflight from './preflight.js';
 import { createInventory } from './inventory.js';
 import { printWithSpoolman } from './print.js';
 import { toast } from '@prusa/connect-ui/primitives';
@@ -23,10 +24,12 @@ export default function register(host) {
   host.signal.addEventListener('abort', unsubscribe, { once: true });
   host.register.deviceFileAction('print-spoolman', (ref) =>
     printWithSpoolman(host, inventory, parsePrinterFileRef(ref), (message) => window.confirm(message)));
+  host.register.printSection('filament-preflight', (anchor, props) => Preflight(anchor, {
+    host, inventory, get fileRef() { return props.fileRef; },
+  }));
   host.register.page('spools', (anchor) => Page(anchor, { host, inventory }));
   host.register.deviceTab('spools', (anchor, props) => Page(anchor, {
     host, inventory,
     get deviceId() { return props.deviceId; },
   }));
 }
-

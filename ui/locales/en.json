@@ -81,6 +81,20 @@
   "releaseAll": "Unassign all",
   "confirmReleaseAll": "Remove all eligible assignments from this printer? Unresolved bookings are kept.",
   "partiallyReleased": "Some assignments could not be removed. The view has been refreshed.",
-  "printer": "Printer"
+  "printer": "Printer",
+  "preflightTitle": "Filament check",
+  "preflightLoading": "Loading filament requirements and inventory…",
+  "preflightInventoryUnavailable": "Current inventory or tool assignments could not be loaded.",
+  "preflightMetadataUnavailable": "Per-tool filament requirements are missing for this file.",
+  "preflightSelectPrinter": "Select a printer to check its spools.",
+  "preflightRequired": "Required",
+  "preflightAvailable": "Remaining",
+  "preflightCombined": "Total required from this spool",
+  "preflightUnmapped": "No reported tool maps to this filament.",
+  "preflightPending": "This tool has an unresolved usage booking.",
+  "preflightUnassigned": "No spool assigned.",
+  "preflightSpoolUnavailable": "The assigned spool is missing from active inventory.",
+  "preflightShort": "Not enough filament on this spool.",
+  "preflightUnknownWeight": "Required or remaining weight is unknown.",
+  "preflightEnough": "Enough filament available."
 }
-

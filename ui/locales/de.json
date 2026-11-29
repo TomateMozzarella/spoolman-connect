@@ -81,6 +81,20 @@
   "releaseAll": "Alle Zuordnungen lösen",
   "confirmReleaseAll": "Alle lösbaren Zuordnungen dieses Druckers entfernen? Offene Buchungen bleiben erhalten.",
   "partiallyReleased": "Einige Zuordnungen konnten nicht gelöst werden. Die Ansicht wurde aktualisiert.",
-  "printer": "Drucker"
+  "printer": "Drucker",
+  "preflightTitle": "Filamentprüfung",
+  "preflightLoading": "Filamentbedarf und Bestand werden geladen…",
+  "preflightInventoryUnavailable": "Der aktuelle Rollenbestand oder die Werkzeugzuordnung konnte nicht geladen werden.",
+  "preflightMetadataUnavailable": "Für diese Datei fehlen Angaben zum Filamentbedarf pro Werkzeug.",
+  "preflightSelectPrinter": "Wähle einen Drucker, um seine Rollen zu prüfen.",
+  "preflightRequired": "Bedarf",
+  "preflightAvailable": "Restbestand",
+  "preflightCombined": "Gesamtbedarf auf dieser Rolle",
+  "preflightUnmapped": "Kein gemeldetes Werkzeug für dieses Filament.",
+  "preflightPending": "Für dieses Werkzeug ist eine Verbrauchsbuchung offen.",
+  "preflightUnassigned": "Keine Rolle zugeordnet.",
+  "preflightSpoolUnavailable": "Die zugeordnete Rolle fehlt im aktiven Bestand.",
+  "preflightShort": "Nicht genug Filament auf der Rolle.",
+  "preflightUnknownWeight": "Bedarf oder Restgewicht unbekannt.",
+  "preflightEnough": "Genug Filament verfügbar."
 }
-

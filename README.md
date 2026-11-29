@@ -19,6 +19,7 @@ Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen 
 - **Bestand:** Nach Material, Farbe, Hersteller, Lagerort und Zuordnung filtern. Restgewicht und zugehörigen Drucker samt Werkzeug ablesen.
 - **Filamentdetails:** Drucktemperaturen, Durchmesser, Dichte und weitere Rollen desselben Filaments anzeigen, sofern die Daten in Spoolman hinterlegt sind.
 - **Automatische Abbuchung:** Verbrauch bei jedem Druckstartweg erfassen, wenn eine Rolle zugeordnet ist und die Firmware einen auswertbaren Extrusionszähler liefert. Das Erweiterungslog zeigt unter anderem Zuordnungen und Buchungen.
+- **Filamentprüfung:** Im Druckdialog für Dateien im Server-Speicher Bedarf und Restgewicht pro belegtem G-Code-Werkzeug prüfen. Fehlende Zuordnungen und zu wenig Filament werden angezeigt. Die Prüfung ist ein Hinweis im Dialog.
 - **Druckstart:** Über **Print with Spoolman** bei fehlenden Rollen nachfragen und optional jede Zuordnung vor dem Start bestätigen.
 - **Oberfläche:** Eigene Erweiterungsseite und Drucker-Tab auf Deutsch und Englisch, mit Prusa-Spulenmotiven für helle und dunkle Darstellung.
 
@@ -28,8 +29,8 @@ Spoolman-Rollen und Filamentverbrauch direkt in Prusa Connect Local. Für einen 
 Getestet mit Prusa Connect Local <code>0.1.0-beta.2</code>. Spoolman muss vom Prusa-Connect-Server erreichbar sein.
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.1.11 \
-  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.11.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.1.12 \
+  -config /pfad/zur/config.yaml -from /pfad/zu/spoolman-connect-0.1.12.tar.gz -approve
 ```
 
 Unter **Einstellungen → Erweiterungen → Spoolman Connect** anschließend die Spoolman-Adresse speichern. Bei Docker das Archiv in den Container kopieren, den Befehl dort ausführen und den Container neu starten, sobald kein Druck läuft.

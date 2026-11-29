@@ -7,9 +7,13 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/accessapi"
+	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 )
@@ -20,6 +24,7 @@ type position struct {
 	Model       string  `json:"model,omitempty"`
 	Tool        string  `json:"tool"`
 	Connected   bool    `json:"connected"`
+	GCodeTools  []int   `json:"gcode_tools,omitempty"`
 	HasOdometer bool    `json:"has_odometer"`
 	Printing    bool    `json:"printing"`
 	SpoolID     int     `json:"spool_id"`
@@ -90,11 +95,13 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 	for _, d := range devices {
 		printing := d.Connected && string(d.State["/state"]) == `"PRINTING"`
 		tools := positions(d)
+		tree := connectorapi.ReadTools(d.State)
 		if len(tools) == 0 {
 			rows = append(rows, position{Device: d.ID, Name: d.Name, Model: d.Model, Connected: d.Connected, Printing: printing})
 		}
 		for _, t := range tools {
 			row := position{Device: d.ID, Name: d.Name, Model: d.Model, Tool: string(t.ID), Connected: d.Connected, Printing: printing, HasOdometer: readingFor(t) != nil}
+			row.GCodeTools = gcodeTools(tree, t.ID)
 			if s != nil && !s.invalid {
 				a, err := s.load(assignmentKey(s, d.ID, row.Tool))
 				if err != nil {
@@ -107,6 +114,23 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonResponse(w, rows)
+}
+
+func gcodeTools(tree connectorapi.ToolTree, tool connectorapi.ToolID) []int {
+	var numbers []int
+	for number, mapped := range tree.GCodeToolMap {
+		if number >= 0 && mapped == tool {
+			numbers = append(numbers, number)
+		}
+	}
+	id := string(tool)
+	if number, err := strconv.Atoi(id[strings.LastIndexByte(id, '.')+1:]); err == nil {
+		if _, mapped := tree.GCodeToolMap[number]; !mapped && tree.Resolve(number) == tool {
+			numbers = append(numbers, number)
+		}
+	}
+	slices.Sort(numbers)
+	return numbers
 }
 
 type change struct {
@@ -214,4 +238,3 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonResponse(w, map[string]bool{"saved": true})
 }
-

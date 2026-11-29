@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12
+
+- Prüfung des Filamentbedarfs pro G-Code-Werkzeug im Druckdialog für Dateien im Server-Speicher.
+
 ## 0.1.11
 
 - Die Rollenauswahl schließt sich beim Klick außerhalb der Werkzeugaktionen.

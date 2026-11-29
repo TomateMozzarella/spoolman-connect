@@ -23,7 +23,7 @@ import (
 )
 
 const name = "spoolman-connect"
-const version = "0.1.11"
+const version = "0.1.12"
 
 //go:embed openapi.json
 var openAPI []byte

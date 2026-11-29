@@ -38,7 +38,7 @@ jobs:
           git clone --depth 1 --branch v0.1.0-beta.2 https://github.com/prusa3d/prusa-connect.git .core
           go test ./...
           npm ci --prefix ui
-          node --test ui/print.test.mjs
+          node --test ui/print.test.mjs ui/filament.test.mjs
           npm run build --prefix ui
           mkdir release
           cp module.yaml openapi.json LICENSE PRUSA-CONNECT-LICENSE README.md CHANGELOG.md release/
@@ -70,4 +70,3 @@ jobs:
           fi
           gh release create "$tag" "$RELEASE_ARCHIVE" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Spoolman Connect $RELEASE_VERSION" --notes-file notes.md --latest
-
