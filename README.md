@@ -2,17 +2,13 @@
 
 Manage Spoolman reels and track filament usage directly in Prusa Connect Local. Works with single-tool printers, toolchangers, and MMU slots.
 
-<p align="center">
-  <strong><a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Download the installation package</a></strong>
-  · <a href="CHANGELOG.md">Changelog</a>
-  · <a href="LICENSE">MIT License</a>
-</p>
+**[Download the latest release](https://github.com/TomateMozzarella/spoolman-connect/releases/latest)**
 
-<p align="center">
-  <img src="docs/assets/inventory-0.2.gif" alt="Spoolman Connect inventory and spool editing demo" width="980">
-</p>
+## Demo
 
-[Roll change demo](docs/assets/roll-change-0.2.gif) · [Unbooked usage demo](docs/assets/unbooked-usage-0.2.gif) · [Screenshots](https://tomatemozzarella.github.io/spoolman-connect/)
+See the spool picker, inventory editing, usage reconciliation, and the filament check in action.
+
+![Spoolman Connect demo showing the printer cards, spool picker, inventory editing, usage reconciliation, and print dialog](docs/assets/demo-overview-0.2.gif)
 
 ## Features
 
@@ -28,6 +24,42 @@ Manage Spoolman reels and track filament usage directly in Prusa Connect Local. 
 - **Inventory edits.** Users with permission to configure extensions can update a spool's location and remaining weight or archive a spool with no assignment or unresolved debit. Open the roll from the inventory table to make changes.
 - **Printer cards.** See loaded spools per tool and open the spool picker by clicking a tool.
 - **Interface.** A dedicated extension page and printer tab in English and German, with Prusa spool illustrations for light and dark themes.
+
+## Screenshots
+
+![Inventory table and tool cards](docs/assets/inventory-0.2.jpg)
+
+<details>
+<summary>See the other screens</summary>
+
+### Printer cards and filament check
+
+![Color-coded printer cards](docs/assets/printer-cards-0.2.jpg)
+![Filament check in the print dialog](docs/assets/filament-check-0.2.jpg)
+
+### Inventory editing, roll changes, and usage reconciliation
+
+![Edit remaining weight and location](docs/assets/edit-spool-0.2.jpg)
+![Choose a replacement roll](docs/assets/roll-change-0.2.jpg)
+![Book measured usage by print](docs/assets/unbooked-usage-0.2.jpg)
+
+</details>
+
+## Step-by-step demos
+
+<details>
+<summary>Change a roll during a paused print</summary>
+
+![Find a replacement roll in the spool picker](docs/assets/roll-change-0.2.gif)
+
+</details>
+
+<details>
+<summary>Book usage for an unassigned print</summary>
+
+![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.2.gif)
+
+</details>
 
 ## Which print action should I use?
 
@@ -97,4 +129,8 @@ For Docker, run the command inside the container using `/prusa_connect` and your
 
 </details>
 
-Built on Prusa Connect by Prusa Research. The bundled Prusa SDK and the spool SVGs from Prusa's Materials extension are covered by the [Prusa license terms](PRUSA-CONNECT-LICENSE). Developed with help from OpenAI Codex.
+## Release notes and license
+
+See the [changelog](CHANGELOG.md) for changes in each version.
+
+Spoolman Connect is available under the [MIT License](LICENSE). The bundled Prusa SDK and the spool SVGs from Prusa's Materials extension are covered by the [Prusa license terms](PRUSA-CONNECT-LICENSE). Developed with help from OpenAI Codex.
