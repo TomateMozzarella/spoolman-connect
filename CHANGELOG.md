@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.0
+
+- Show missing spool assignments per tool when starting a printer file with Spoolman.
+- Keep measured usage from unassigned tools for later booking to a spool.
+- List unassigned usage by print and tool when the firmware provides a job ID.
+- Split measured usage between the previous and new spool when changing the assignment during a paused print.
+- Edit spool location or remaining weight and archive unused spools from the inventory.
+- Show loaded spools on printer cards and link each tool to its spool picker.
+- Reject stale assignment changes and rebalance the inventory table columns.
+- Show numbered, color-coded spool icons on printer cards and open a compact dialog for reviewing unbooked prints.
+- Preserve ambiguous counter movement after a spool-tag change and ignore samples from outdated Spoolman settings.
+- Pin the Marketplace publishing workflow to the reviewed release and refresh the screenshots and demos.
+
 ## 0.1.15
 
 - Updated the Marketplace description to highlight spool assignments, per-tool filament checks, and automatic usage tracking.

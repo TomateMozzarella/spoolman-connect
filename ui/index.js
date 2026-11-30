@@ -1,5 +1,6 @@
 import Page from './page.js';
 import Preflight from './preflight.js';
+import PrinterCard from './printer-card.js';
 import { createInventory } from './inventory.js';
 import { printWithSpoolman } from './print.js';
 import { toast } from '@prusa/connect-ui/primitives';
@@ -28,6 +29,9 @@ export default function register(host) {
     host, inventory, get fileRef() { return props.fileRef; },
   }));
   host.register.page('spools', (anchor) => Page(anchor, { host, inventory }));
+  host.register.deviceCard('loaded-spools', (anchor, props) => PrinterCard(anchor, {
+    host, inventory, get deviceId() { return props.deviceId; },
+  }));
   host.register.deviceTab('spools', (anchor, props) => Page(anchor, {
     host, inventory,
     get deviceId() { return props.deviceId; },

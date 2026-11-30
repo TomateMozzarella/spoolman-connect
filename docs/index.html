@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Manage Spoolman reels and track filament usage in Prusa Connect Local.">
+  <meta name="description" content="See which filament is on each tool, check it before printing, and manage Spoolman stock and usage from Prusa Connect Local.">
   <title>Spoolman Connect</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -12,25 +12,29 @@
   <header>
     <p class="context">Extension for Prusa Connect Local</p>
     <h1>Spoolman Connect</h1>
-    <p class="lead">Choose the right spool, see how much filament is left, and record measured usage in Spoolman.</p>
+    <p class="lead">See what’s loaded, check whether there’s enough filament for your print, and keep your Spoolman inventory up to date from Prusa Connect Local.</p>
     <nav aria-label="Project">
       <a href="https://github.com/TomateMozzarella/spoolman-connect/releases/latest">Download the installation package</a>
       <a href="https://github.com/TomateMozzarella/spoolman-connect/blob/main/CHANGELOG.md">Changelog</a>
     </nav>
   </header>
-  <figure><img src="assets/overview-v0.1.10.gif" alt="Spoolman Connect showing printer selection and tool cards" fetchpriority="high"></figure>
+  <figure><img src="assets/inventory-0.2.gif" alt="Find a spool and edit its location or remaining weight" fetchpriority="high"></figure>
   <section aria-label="Features">
     <div class="features">
-      <div><h2>Printers and tools</h2><p>See all reported tools for the selected printer in compact cards, including MMU and INDX positions.</p></div>
-      <div><h2>Spool inventory</h2><p>Search and filter spools, assign them to tools, and see filament details in Prusa Connect.</p></div>
-      <div><h2>Filament usage</h2><p>Compare per-tool estimates with remaining spool weight in the print dialog for server-stored files. Record usage automatically when the printer reports a supported counter.</p></div>
+      <div><h2>Printers and tools</h2><p>See color-coded spools on printer cards and change a roll during a paused print while tracking usage for each roll.</p></div>
+      <div><h2>Spool inventory</h2><p>Search, filter, and assign spools. Edit a spool’s location or remaining weight, or archive a free spool.</p></div>
+      <div><h2>Filament usage</h2><p>Compare per-tool estimates with remaining spool weight in the print dialog for server-stored files. Book previously unassigned usage by print and tool.</p></div>
     </div>
     <details><summary>Screenshots and demos</summary>
       <div class="gallery">
-        <figure><img src="assets/multi-tool.png" alt="Tool selection on a simulated printer" loading="lazy"><figcaption>Tool cards</figcaption></figure>
-        <figure><img src="assets/details.png" alt="Filament specifications and a spool illustration" loading="lazy"><figcaption>Filament details</figcaption></figure>
+        <figure><img src="assets/inventory-0.2.jpg" alt="Printer tools and the inventory table" loading="lazy"><figcaption>Spool inventory</figcaption></figure>
+        <figure><img src="assets/edit-spool-0.2.jpg" alt="Form for editing a spool’s location and remaining weight" loading="lazy"><figcaption>Edit a spool</figcaption></figure>
+        <figure><img src="assets/roll-change-0.2.jpg" alt="Spool picker for changing a roll on a printer tool" loading="lazy"><figcaption>Change a roll</figcaption></figure>
+        <figure><img src="assets/unbooked-usage-0.2.jpg" alt="Two print jobs with unbooked usage" loading="lazy"><figcaption>Book usage by print</figcaption></figure>
+        <figure><img src="assets/printer-cards-0.2.jpg" alt="Color-coded spool icons on single and multi-tool printer cards" loading="lazy"><figcaption>Spools on printer cards</figcaption></figure>
+        <figure><img src="assets/filament-check-0.2.jpg" alt="Print dialog showing a low spool and an unassigned tool" loading="lazy"><figcaption>Filament check</figcaption></figure>
       </div>
-      <p><a href="assets/assignment.gif">Spool assignment GIF</a> · <a href="assets/details.gif">Filament details GIF</a></p>
+      <p><a href="assets/roll-change-0.2.gif">Roll change demo</a> · <a href="assets/unbooked-usage-0.2.gif">Unbooked usage demo</a></p>
     </details>
   </section>
   <section aria-label="Installation and maintenance">

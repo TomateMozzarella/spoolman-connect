@@ -1,5 +1,6 @@
 <script>
   import { spoolPos, spoolNeg } from './spool-art.js';
+  import { toolLabel as formatToolLabel } from './filament.js';
   import { onMount, tick } from 'svelte';
 
   let { host, inventory, deviceId = '' } = $props();
@@ -9,6 +10,9 @@
   let saving = $state(false);
   let writeError = $state('');
   let confirming = $state('');
+  let bookingSpool = $state(0);
+  let bookingTool = $state('');
+  let bookingDialog = $state();
   let search = $state('');
   let pickerKey = $state('');
   let quickDevice = $state('');
@@ -17,6 +21,13 @@
   let pickerActions = $state();
   let details = $state();
   let detailId = $state(0);
+  let canEdit = $state(false);
+  let editLocation = $state('');
+  let editWeight = $state();
+  let originalLocation = $state('');
+  let originalWeight = $state();
+  let editingSpool = $state(false);
+  let editError = $state('');
   let selection = $state('');
   let printerChoice = $state('');
   let filters = $state({material:'', color:'', vendor:'', location:''});
@@ -24,12 +35,26 @@
   let order = $state('id');
   let descending = $state(false);
   let visible = $derived(deviceId ? rows.filter((row) => row.device === deviceId) : rows);
+  let bookingRow = $derived(rows.find((row) => keyOf(row) === bookingTool));
+  let openUsage = $derived(bookingRow ? usageEntries(bookingRow) : []);
   let printers = $derived([...Map.groupBy(visible, (row) => row.device).values()]);
   let activeTools = $derived(printers.find((group) => group[0].device === printerChoice) ?? printers[0] ?? []);
   let selectedTool = $derived(activeTools.find((row) => keyOf(row) === selection) ?? activeTools[0]);
   let placements = $derived(Map.groupBy(rows.filter((row) => row.spool_id > 0), (row) => row.spool_id));
   let targets = $derived(activeTools.filter((row) => row.tool && row.pending_mm <= 0));
   let target = $derived(selectedTool?.tool && selectedTool.pending_mm <= 0 ? selectedTool : null);
+  let linkedPositionOpened = false;
+  $effect(() => {
+    if (deviceId || linkedPositionOpened || loading || connection !== 'ready') return;
+    const query = new URLSearchParams(window.location.search);
+    const linkedTool = query.get('tool');
+    const row = rows.find((row) => row.device === query.get('printer') && (!linkedTool || row.tool === linkedTool));
+    if (!row) return;
+    linkedPositionOpened = true;
+    printerChoice = row.device;
+    selection = keyOf(row);
+    if (linkedTool && row.pending_mm <= 0) void chooseFor(row, false, true);
+  });
   let detail = $derived(spools.find((spool) => spool.id === detailId));
   let related = $derived(detail ? spools.filter((spool) => detail.filament.id ? spool.filament.id === detail.filament.id : spool.id === detailId) : []);
   let pickerResults = $derived(spools.filter((spool) => (!quickDevice || !placements.has(spool.id)) &&
@@ -44,6 +69,7 @@
     location: (spool) => spool.location,
   };
   const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'});
+  const printDate = new Intl.DateTimeFormat(undefined, {dateStyle:'short', timeStyle:'short'});
   let filterOptions = $derived(Object.keys(field).map((key) => ({
     key, options: [...new Set(spools.map(field[key]).filter(Boolean))]
       .map((value) => ({value, label: key === 'color' ? t('color_' + value) : value}))
@@ -67,6 +93,20 @@
 
   function keyOf(row) { return JSON.stringify([row.device, row.tool]); }
 
+  function usageEntries(row) {
+    return [...Object.entries(row.open_prints ?? {}).sort(([a], [b]) => b.localeCompare(a)),
+      ...(row.unassigned_mm > 0 ? [['', { mm: row.unassigned_mm }]] : [])];
+  }
+
+  async function showBookings(row) {
+    bookingTool = keyOf(row);
+    confirming = '';
+    bookingSpool = 0;
+    writeError = '';
+    await tick();
+    bookingDialog.showModal();
+  }
+
   function placementLabel(spool) {
     return placements.get(spool.id)?.map((row) => `${row.name || row.device} · ${toolLabel(row.tool)}`).join(', ') || t('notAssigned');
   }
@@ -86,7 +126,7 @@
     quickDevice = '';
   }
 
-  async function chooseFor(row, quick = false) {
+  async function chooseFor(row, quick = false, scroll = false) {
     quickDevice = quick ? row.device : '';
     selection = keyOf(row);
     if (pickerKey === selection && !quick) {
@@ -96,20 +136,60 @@
     pickerKey = selection;
     pickerSearch = '';
     await tick();
+    if (scroll) pickerInput?.scrollIntoView?.({ block: 'nearest' });
     pickerInput?.focus();
   }
 
   async function showDetails(spool) {
     detailId = spool.id;
+    canEdit = false;
+    editError = '';
+    editLocation = originalLocation = spool.location || '';
+    editWeight = originalWeight = spool.remaining_weight ?? undefined;
     await tick();
     details.showModal();
+    const policy = await inventory.call('inventory-policy').catch(() => null);
+    if (detailId === spool.id) canEdit = policy?.edit === true;
   }
 
-  function dismissDetails(event) {
-    if (event.target !== details) return;
-    const box = details.getBoundingClientRect();
+  async function editInventory(archive = false) {
+    if (editingSpool || !canEdit || !detail) return;
+    const spoolId = detail.id;
+    const changes = {};
+    if (archive) {
+      if (!window.confirm(t('confirmArchive'))) return;
+      changes.archived = true;
+    } else {
+      if (editLocation !== originalLocation) changes.location = editLocation;
+      if (editWeight !== originalWeight && editWeight !== undefined) changes.remaining_weight = editWeight;
+      if (!Object.keys(changes).length) return;
+    }
+    editingSpool = true;
+    editError = '';
+    try {
+      await inventory.editSpool(spoolId, changes);
+      if (detailId !== spoolId) return;
+      if (archive) details.close();
+      else {
+        originalLocation = editLocation;
+        originalWeight = editWeight;
+      }
+    } catch (error) {
+      if (detailId !== spoolId) return;
+      const code = error.code?.split('/').at(-1);
+      editError = t(({SPOOL_IN_USE: 'archiveInUse', INVALID_WEIGHT: 'invalidWeight',
+        INVENTORY_PERMISSION: 'noInventoryPermission'})[code] || 'writeError');
+    } finally {
+      editingSpool = false;
+    }
+  }
+
+  function dismissOnBackdrop(event) {
+    const dialog = event.currentTarget;
+    if (event.target !== dialog || event.button !== 0) return;
+    const box = dialog.getBoundingClientRect();
     if (event.clientX < box.left || event.clientX > box.right ||
-        event.clientY < box.top || event.clientY > box.bottom) details.close();
+        event.clientY < box.top || event.clientY > box.bottom) dialog.close();
   }
 
   function printerArt(row) {
@@ -133,21 +213,27 @@
     ].filter(([, value]) => value);
   }
 
-  async function save(row, spool, resolve = false) {
+  async function save(row, spool, resolve = false, book = false, print = '') {
     if (saving) return;
+    if (!resolve && !book && row.spool_id && row.printing && row.spool_id !== spool &&
+        !window.confirm(t('confirmSpoolChange'))) return;
     saving = true;
     writeError = '';
     try {
-      await inventory.save(row, spool, resolve);
+      await inventory.save(row, spool, resolve, book, print);
       confirming = '';
-      const next = spool > 0 && quickDevice === row.device && pickerKey === keyOf(row) && nextFree(row.device, keyOf(row));
+      const next = !book && spool > 0 && quickDevice === row.device && pickerKey === keyOf(row) && nextFree(row.device, keyOf(row));
       if (next) await chooseFor(next, true);
       else {
         pickerKey = '';
         quickDevice = '';
       }
     } catch (error) {
-      writeError = t(error.status === 403 ? 'noPermission' : error.status === 409 ? 'assignmentChanged' : 'writeError');
+      writeError = t(error.code === 'spoolman-connect/CHANGE_BOOKING_REVIEW' ? 'changeBookingReview' :
+        error.code === 'spoolman-connect/PAUSE_REQUIRED' ? 'pauseRequired' :
+        error.code === 'spoolman-connect/NO_SWITCH_COUNTER' ? 'switchCounterUnavailable' :
+        error.code === 'spoolman-connect/BOOKING_REVIEW' ? 'bookingReview' :
+        error.status === 403 ? 'noPermission' : error.status === 409 ? 'assignmentChanged' : 'writeError');
     } finally {
       saving = false;
     }
@@ -185,9 +271,7 @@
   }
 
   function toolLabel(tool) {
-    const [head, slot] = tool.split('.');
-    return slot === undefined ? `${t('tool')} ${Number(head) + 1}` :
-      `${t('tool')} ${Number(head) + 1} · ${t('slot')} ${Number(slot) + 1}`;
+    return formatToolLabel(t, tool);
   }
 
   function hexOf(spool) {
@@ -268,7 +352,7 @@
       {#each activeTools.length ? [activeTools] : [] as tools (tools[0].device)}
         {@const printer = tools[0]}
         {@const firstFree = nextFree(printer.device)}
-        {@const releasable = tools.filter((tool) => tool.tool && tool.spool_id && !tool.pending_mm)}
+        {@const releasable = tools.filter((tool) => tool.tool && tool.spool_id && !tool.pending_mm && !tool.printing)}
         <section class="printer">
           <div class="printer-heading">
             <img src={printerArt(printer)} alt="" width="76" height="76" />
@@ -298,7 +382,7 @@
           <p class:available={row.connected && row.has_odometer} class="tracking">{!row.connected ? t('offline') : row.has_odometer ? t('counter') : t('noCounter')}</p>
           {#if row.tool && row.pending_mm > 0}
             <div class="booking">
-              <p>{t('pending')} {row.pending_mm.toFixed(2)} mm · #{row.spool_id}</p>
+              <p>{t('pending')} {row.pending_mm.toFixed(2)} mm · #{row.pending_spool_id || row.spool_id}</p>
               {#if confirming === key}
                 <p>{t('reconcileHelp')}</p>
                 <button type="button" disabled={saving || loading} onclick={() => save(row, 0, true)}>{t('confirm')}</button>
@@ -309,8 +393,12 @@
             </div>
             <button class="release-button" type="button" disabled>{t('unassign')}</button>
           {:else if row.tool}
+            {@const openCount = Object.keys(row.open_prints ?? {}).length + Number(row.unassigned_mm > 0)}
+            {#if openCount}
+              <button class="open-usage-button" type="button" onclick={() => showBookings(row)}>{t('openUsage')} ({openCount})</button>
+            {/if}
             <div class="card-actions">
-              <button type="button" aria-expanded={pickerKey === key} onclick={() => chooseFor(row)} disabled={saving || positionsError || connection !== 'ready'}>{t('chooseSpool')}</button>
+              <button type="button" aria-expanded={pickerKey === key} onclick={() => chooseFor(row)} disabled={saving || positionsError || connection !== 'ready'}>{t(row.printing && row.spool_id ? 'changeSpool' : 'chooseSpool')}</button>
               <button class="release-button" type="button" onclick={() => save(row, 0)}
                 disabled={!row.spool_id || saving || positionsError || connection !== 'ready'}>{t('unassign')}</button>
               {#if pickerKey === key}
@@ -412,7 +500,54 @@
         <p class="muted">{t(spools.length ? 'noResults' : 'emptyInventory')}</p>
       {/if}
   {/if}
-  <dialog bind:this={details} aria-label={t('filamentDetails')} onpointerdown={dismissDetails}>
+  <dialog bind:this={bookingDialog} aria-label={t('openUsage')} onpointerdown={dismissOnBackdrop}>
+    <div class="dialog-heading">
+      <div><h2>{t('openUsage')}</h2>
+        {#if bookingRow}<p class="muted">{bookingRow.name || bookingRow.device} · {toolLabel(bookingRow.tool)}</p>{/if}
+      </div>
+      <form method="dialog"><button type="submit">{t('close')}</button></form>
+    </div>
+    {#if writeError}<p role="alert">{writeError}</p>{/if}
+    {#if bookingRow?.pending_mm > 0}
+      <p>{t('pending')} {bookingRow.pending_mm.toFixed(2)} mm · #{bookingRow.pending_spool_id || bookingRow.spool_id}</p>
+      <p>{t('reconcileHelp')}</p>
+      <button type="button" disabled={saving || loading} onclick={() => save(bookingRow, 0, true)}>{t('confirm')}</button>
+    {:else if !openUsage.length}
+      <p role="status">{t('noOpenUsage')}</p>
+    {:else}
+      <ul class="usage-list">
+        {#each openUsage as [print, usage] (print)}
+          {@const bookingKey = JSON.stringify([bookingTool, print])}
+          <li>
+            <div class="usage-row">
+              <div class="usage-file">
+                <strong>{print ? usage.name || t('unnamedPrint') : t('unbookedUsage')}</strong>
+                {#if /^\d{19}$/.test(print)}<small class="muted">{printDate.format(Number(print) / 1e6)}</small>{/if}
+              </div>
+              <span class="usage-length">{usage.mm.toFixed(2)} mm</span>
+              <button type="button" aria-expanded={confirming === bookingKey} disabled={saving || connection !== 'ready'}
+                onclick={() => { bookingSpool = 0; confirming = confirming === bookingKey ? '' : bookingKey; }}>{t('chooseSpool')}</button>
+            </div>
+            {#if confirming === bookingKey}
+              <div class="usage-form">
+                <label>{t('bookingSpool')}
+                  <select bind:value={bookingSpool}>
+                    <option value={0}>{t('chooseSpool')}</option>
+                    {#each spools as spool (spool.id)}
+                      <option value={spool.id}>#{spool.id} · {spool.filament.name}{spool.filament.material ? ' · ' + spool.filament.material : ''}</option>
+                    {/each}
+                  </select>
+                </label>
+                <button type="button" disabled={saving || !bookingSpool || connection !== 'ready'}
+                  onclick={() => save(bookingRow, bookingSpool, false, true, print)}>{t('bookUsage')}</button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </dialog>
+  <dialog bind:this={details} aria-label={t('filamentDetails')} onpointerdown={dismissOnBackdrop}>
     <div class="dialog-heading">
       <div><p class="muted">{t('filamentDetails')}</p><h2>{detail?.filament.name || t('filamentDetails')}</h2></div>
       <form method="dialog"><button type="submit">{t('close')}</button></form>
@@ -426,6 +561,21 @@
           {/each}
         </dl>
       </div>
+      {#if canEdit}
+        <form class="edit-spool" onsubmit={(event) => { event.preventDefault(); void editInventory(); }}>
+          <h3>{t('editInventory')} · #{detail.id}</h3>
+          <label>{t('location')}<input maxlength="256" bind:value={editLocation} /></label>
+          <label>{t('weight')} (g)<input type="number" min="0" max={detail.initial_weight} step="any"
+            disabled={detail.initial_weight == null} bind:value={editWeight} /></label>
+          {#if editError}<p role="alert">{editError}</p>{/if}
+          <div class="actions">
+            <button type="submit" disabled={editingSpool || (editLocation === originalLocation && (editWeight === undefined || editWeight === originalWeight))}>{t('saveInventory')}</button>
+            <button type="button" disabled={editingSpool || positionsError || placements.has(detail.id)}
+              title={placements.has(detail.id) ? t('archiveInUse') : undefined} onclick={() => editInventory(true)}>{t('archiveSpool')}</button>
+          </div>
+          {#if placements.has(detail.id)}<p class="muted">{t('archiveInUse')}</p>{/if}
+        </form>
+      {/if}
       <h3>{t('reels')}</h3>
       <ul class="related">
         {#each related as spool (spool.id)}
@@ -522,7 +672,7 @@
   .options button { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: .5rem; text-align: start; }
   .assignment-cell button { white-space: nowrap; }
   .assignment-cell { text-align: center; }
-  .assignment-cell button { width: 8rem; }
+  .assignment-cell button { width: min(100%, 8rem); }
   td.filament-cell { padding: 0; }
   .filament-link { display: block; box-sizing: border-box; width: 100%; padding: .65rem .8rem; border: 0; background: transparent; text-align: start; }
   .filament-link:hover { background: var(--muted, transparent); }
@@ -530,6 +680,18 @@
   dialog { position: fixed; inset: 0; margin: auto; box-sizing: border-box; color: var(--foreground, CanvasText); background: var(--surface, Canvas); border: 1px solid var(--border, #777); border-radius: .8rem; width: min(48rem, calc(100% - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); overflow: auto; padding: clamp(1rem, 3vw, 1.6rem); box-shadow: 0 1.2rem 4rem #0005; }
   dialog::backdrop { background: #0008; }
   .dialog-heading { justify-content: space-between; margin-bottom: .85rem; }
+  .edit-spool { display: grid; gap: .65rem; margin-block: 1rem; }
+  .edit-spool label { display: grid; gap: .25rem; }
+  .open-usage-button { margin-block-end: .4rem; }
+  .usage-list { list-style: none; margin: 0; padding: 0; }
+  .usage-list li { border-block-start: 1px solid var(--border, #777); padding: .75rem 0; }
+  .usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .75rem; }
+  .usage-file { min-width: 0; display: grid; gap: .2rem; overflow-wrap: anywhere; }
+  .usage-length { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .usage-form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-top: .65rem; }
+  .usage-form label { display: grid; gap: .25rem; flex: 1; min-width: min(100%, 12rem); }
+  .usage-form select { min-width: 0; width: 100%; }
+  @media (max-width: 520px) { .usage-row { grid-template-columns: minmax(0, 1fr) auto; } .usage-row button { justify-self: start; } }
   .dialog-heading p { margin: 0; }
   .dialog-heading h2 { font-size: 1.45rem; margin: .2rem 0 0; }
   .fact-panel { margin-bottom: 1rem; }
@@ -542,14 +704,17 @@
   dd { margin: 0; font-weight: 600; }
   .related li { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: .35rem .7rem; padding: .55rem 0; border-bottom: 1px solid var(--border, #777); }
   .related li .muted, .related progress { grid-column: 1 / -1; margin: 0; }
-  .table-scroll { overflow-x: auto; }
-  table { width: 100%; min-width: 59rem; table-layout: fixed; border-collapse: collapse; text-align: left; }
-  th:nth-child(1) { width: 5.25rem; }
-  th:nth-child(3) { width: 5.5rem; }
-  th:nth-child(5) { width: 6.75rem; }
-  th:nth-child(6) { width: 7rem; }
-  th:nth-child(7) { width: 12rem; }
-  th:nth-child(8) { width: 9.6rem; }
+  .table-scroll { max-width: 112rem; overflow-x: auto; }
+  table { width: 100%; min-width: 74rem; table-layout: fixed; border-collapse: collapse; text-align: left; }
+  th:nth-child(1) { width: 8%; }
+  th:nth-child(2) { width: 20%; }
+  th:nth-child(3) { width: 9%; }
+  th:nth-child(4) { width: 14%; }
+  th:nth-child(5) { width: 10%; }
+  th:nth-child(6) { width: 10%; }
+  th:nth-child(7) { width: 18%; }
+  th:nth-child(8) { width: 11%; }
+  th, td { box-sizing: border-box; }
   th, td, .filament-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   th, td { padding: .65rem .8rem; border-bottom: 1px solid var(--border, #777); }
   th { font-size: .82rem; background: var(--muted, transparent); }

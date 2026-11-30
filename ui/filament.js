@@ -1,3 +1,8 @@
+export function toolLabel(t, id) {
+  const [head, ...slots] = id.split('.').map((number) => Number(number) + 1);
+  return [`${t('tool')} ${head}`, ...slots.map((slot) => `${t('slot')} ${slot}`)].join(' · ');
+}
+
 export function filamentNeeds(print) {
   const filaments = print?.filaments ?? [];
   const needed = filaments.filter((item) => item.used === true ||

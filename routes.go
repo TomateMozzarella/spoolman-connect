@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,23 +22,29 @@ import (
 )
 
 type position struct {
-	Device      string  `json:"device"`
-	Name        string  `json:"name"`
-	Model       string  `json:"model,omitempty"`
-	Tool        string  `json:"tool"`
-	Connected   bool    `json:"connected"`
-	GCodeTools  []int   `json:"gcode_tools,omitempty"`
-	HasOdometer bool    `json:"has_odometer"`
-	Printing    bool    `json:"printing"`
-	SpoolID     int     `json:"spool_id"`
-	Pending     float64 `json:"pending_mm"`
-	Version     uint64  `json:"version"`
+	Device       string               `json:"device"`
+	Name         string               `json:"name"`
+	Model        string               `json:"model,omitempty"`
+	Tool         string               `json:"tool"`
+	Connected    bool                 `json:"connected"`
+	GCodeTools   []int                `json:"gcode_tools,omitempty"`
+	HasOdometer  bool                 `json:"has_odometer"`
+	Printing     bool                 `json:"printing"`
+	SpoolID      int                  `json:"spool_id"`
+	Pending      float64              `json:"pending_mm"`
+	PendingSpool int                  `json:"pending_spool_id"`
+	Unassigned   float64              `json:"unassigned_mm"`
+	Prints       map[string]openUsage `json:"open_prints,omitempty"`
+	Version      uint64               `json:"version"`
+	Revision     uint64               `json:"assignment_version"`
 }
 
 func (m *module) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /positions", m.listPositions)
 	mux.HandleFunc("GET /spools", m.listSpools)
+	mux.HandleFunc("GET /inventory-policy", m.inventoryPolicy)
+	mux.HandleFunc("PATCH /spools/{id}", m.editSpool)
 	mux.HandleFunc("GET /print-policy", func(w http.ResponseWriter, _ *http.Request) {
 		jsonResponse(w, map[string]bool{"confirm": m.confirm.Load()})
 	})
@@ -84,6 +93,102 @@ func (m *module) listSpools(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, spools)
 }
 
+func (m *module) canEditInventory(r *http.Request) bool {
+	principal := routesapi.PrincipalOf(r)
+	if principal == "" {
+		return false
+	}
+	decision, err := m.access.Check(r.Context(), accessapi.CheckParams{
+		Subject: principal, Action: "configure_resource", ObjectType: "resource_kind", ObjectID: "sink",
+	})
+	return err == nil && decision.Allowed
+}
+
+func (m *module) inventoryPolicy(w http.ResponseWriter, r *http.Request) {
+	jsonResponse(w, map[string]bool{"edit": m.canEditInventory(r)})
+}
+
+type spoolEdit struct {
+	Location  *string  `json:"location,omitempty"`
+	Remaining *float64 `json:"remaining_weight,omitempty"`
+	Archived  bool     `json:"archived,omitempty"`
+}
+
+func (m *module) editSpool(w http.ResponseWriter, r *http.Request) {
+	if !m.canEditInventory(r) {
+		codedProblem(w, 403, "INVENTORY_PERMISSION", "Für Inventaränderungen fehlt die Berechtigung.")
+		return
+	}
+	id, err := strconv.Atoi(r.PathValue("id"))
+	var patch spoolEdit
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	dec.DisallowUnknownFields()
+	if err != nil || id <= 0 || dec.Decode(&patch) != nil || dec.Decode(new(any)) != io.EOF ||
+		(patch.Location == nil && patch.Remaining == nil && !patch.Archived) ||
+		(patch.Location != nil && len(*patch.Location) > 256) || (patch.Remaining != nil && *patch.Remaining < 0) {
+		problem(w, 400, "Ungültige Inventaränderung.")
+		return
+	}
+	m.writes.Lock()
+	defer m.writes.Unlock()
+	s := m.spool.Load()
+	if s == nil || s.invalid {
+		problem(w, 503, "Die Spoolman-Adresse ist nicht verfügbar.")
+		return
+	}
+	if patch.Archived {
+		inUse, err := s.spoolInUse(id)
+		if err != nil {
+			problem(w, 503, "Die gespeicherten Zuordnungen konnten nicht geprüft werden.")
+			return
+		}
+		if inUse {
+			codedProblem(w, 409, "SPOOL_IN_USE", "Entferne zuerst alle Zuordnungen und kläre offene Buchungen für diese Rolle.")
+			return
+		}
+	}
+	path := fmt.Sprintf("/%d", id)
+	if patch.Remaining != nil {
+		var current spool
+		if err := s.request(r.Context(), http.MethodGet, path, nil, &current); err != nil {
+			problem(w, 502, "Die Rolle konnte nicht geladen werden.")
+			return
+		}
+		if current.Initial == nil || *patch.Remaining > *current.Initial {
+			codedProblem(w, 422, "INVALID_WEIGHT", "Das Restgewicht braucht ein bekanntes Startgewicht und darf dieses nicht überschreiten.")
+			return
+		}
+	}
+	data, _ := json.Marshal(patch)
+	if err := s.request(r.Context(), http.MethodPatch, path, bytes.NewReader(data), nil); err != nil {
+		log.Printf("Spoolman inventory update: %v", err)
+		problem(w, 502, "Spoolman konnte die Inventaränderung nicht speichern.")
+		return
+	}
+	jsonResponse(w, map[string]bool{"saved": true})
+}
+
+func (s *spoolman) spoolInUse(id int) (bool, error) {
+	files, err := os.ReadDir(s.directory)
+	if err != nil {
+		return false, err
+	}
+	for _, file := range files {
+		key, ok := strings.CutSuffix(file.Name(), ".json")
+		if !ok || len(key) != 64 || !file.Type().IsRegular() {
+			continue
+		}
+		if _, err := hex.DecodeString(key); err != nil {
+			continue
+		}
+		a, err := s.load(file.Name())
+		if err != nil || a.SpoolID == id || (a.Pending > 0 && a.PendingSpool == id) {
+			return a.SpoolID == id || a.PendingSpool == id, err
+		}
+	}
+	return false, nil
+}
+
 func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 	s := m.spool.Load()
 	devices, err := m.devices(r.Context(), routesapi.PrincipalOf(r))
@@ -93,7 +198,9 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 	}
 	rows := []position{}
 	for _, d := range devices {
-		printing := d.Connected && string(d.State["/state"]) == `"PRINTING"`
+		var state string
+		_ = json.Unmarshal(d.State["/state"], &state)
+		printing := d.Connected && activeJobState(state)
 		tools := positions(d)
 		tree := connectorapi.ReadTools(d.State)
 		if len(tools) == 0 {
@@ -109,6 +216,12 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				row.SpoolID, row.Pending, row.Version = a.SpoolID, a.Pending, a.Version
+				row.Revision = a.Revision
+				row.Unassigned, row.PendingSpool = a.Unassigned, a.PendingSpool
+				row.Prints = a.Prints
+				if row.PendingSpool == 0 && a.Pending > 0 {
+					row.PendingSpool = a.SpoolID
+				}
 			}
 			rows = append(rows, row)
 		}
@@ -134,11 +247,14 @@ func gcodeTools(tree connectorapi.ToolTree, tool connectorapi.ToolID) []int {
 }
 
 type change struct {
-	Device  string `json:"device"`
-	Tool    string `json:"tool"`
-	SpoolID int    `json:"spool_id"`
-	Resolve bool   `json:"resolve"`
-	Version uint64 `json:"version"`
+	Device   string  `json:"device"`
+	Tool     string  `json:"tool"`
+	SpoolID  int     `json:"spool_id"`
+	Resolve  bool    `json:"resolve"`
+	Book     bool    `json:"book"`
+	Print    string  `json:"print,omitempty"`
+	Version  *uint64 `json:"version"`
+	Revision *uint64 `json:"assignment_version,omitempty"`
 }
 
 func (m *module) canOperate(ctx context.Context, principal, device string) bool {
@@ -161,7 +277,9 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil || dec.Decode(new(any)) != io.EOF ||
-		body.Device == "" || body.Tool == "" || body.SpoolID < 0 {
+		body.Device == "" || body.Tool == "" || body.SpoolID < 0 || body.Version == nil ||
+		(body.Resolve && (body.Book || body.SpoolID != 0)) || (body.Book && body.SpoolID == 0) ||
+		(body.Print != "" && !body.Book) {
 		problem(w, 400, "Ungültige Rollenzuordnung.")
 		return
 	}
@@ -171,6 +289,8 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 		problem(w, 403, "Für diesen Drucker fehlt die Bedienberechtigung.")
 		return
 	}
+	m.writes.Lock()
+	defer m.writes.Unlock()
 	if !body.Resolve && body.SpoolID > 0 {
 		var selected spool
 		if err := s.request(ctx, http.MethodGet, fmt.Sprintf("/%d", body.SpoolID), nil, &selected); err != nil || selected.Archived || selected.ID != body.SpoolID {
@@ -178,27 +298,57 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	m.writes.Lock()
-	defer m.writes.Unlock()
 	key := assignmentKey(s, body.Device, body.Tool)
 	a, err := s.load(key)
 	if err != nil {
 		problem(w, 503, "Die Rollenzuordnung konnte nicht geladen werden.")
 		return
 	}
-	if body.Resolve {
-		if a.Pending <= 0 || a.Version != body.Version {
+	stale := a.Version != *body.Version
+	if !body.Book && !body.Resolve && body.Revision != nil {
+		stale = a.Revision != *body.Revision
+	}
+	if stale || m.spool.Load() != s {
+		problem(w, 409, "Die Zuordnung oder Buchung wurde seit dem letzten Laden geändert.")
+		return
+	}
+	if body.Book {
+		mm := a.Unassigned
+		if body.Print != "" {
+			mm = a.Prints[body.Print].MM
+		}
+		if a.Pending > 0 || mm <= 0 {
+			problem(w, 409, "Keine unzugeordnete Menge buchbar.")
+			return
+		}
+		if body.Print == "" {
+			a.Unassigned = 0
+		} else {
+			delete(a.Prints, body.Print)
+		}
+		a.Pending, a.PendingSpool = mm, body.SpoolID
+		a.Version++
+		if err := s.save(key, a); err != nil {
+			problem(w, 503, "Die Buchung konnte nicht gespeichert werden.")
+			return
+		}
+		if err := s.finishBooking(ctx, key, a); err != nil {
+			log.Printf("Spoolman: manual booking requires review: %v", err)
+			codedProblem(w, 502, "BOOKING_REVIEW", "Prüfe die Buchung in Spoolman, bevor du sie bestätigst.")
+			return
+		}
+		log.Printf("Spoolman: booked %.2f mm of unassigned usage to spool #%d for printer %s, tool %s", a.Pending, a.PendingSpool, body.Device, body.Tool)
+		jsonResponse(w, map[string]bool{"saved": true})
+		return
+	} else if body.Resolve {
+		if a.Pending <= 0 {
 			problem(w, 409, "Die Buchung hat sich geändert. Aktualisiere die Ansicht.")
 			return
 		}
-		a.Pending = 0
+		a.Pending, a.PendingSpool = 0, 0
 	} else {
 		if a.Pending > 0 {
 			problem(w, 409, "Kläre zuerst die offene Buchung.")
-			return
-		}
-		if body.SpoolID == 0 && body.Version != 0 && a.Version != body.Version {
-			problem(w, 409, "Die Zuordnung wurde seit dem letzten Laden geändert.")
 			return
 		}
 		if body.SpoolID == a.SpoolID {
@@ -210,29 +360,49 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 			problem(w, 404, "Dieser Drucker ist nicht verfügbar.")
 			return
 		}
-		a = assignment{SpoolID: body.SpoolID, Assigned: time.Now().UnixNano(), Version: a.Version}
 		found := false
+		var current *reading
 		for _, t := range positions(d) {
 			if string(t.ID) == body.Tool {
 				found = true
 				if d.Connected {
-					a.Baseline = readingFor(t)
+					current = jobReading(d, t)
 				}
 				break
 			}
 		}
-		if a.SpoolID > 0 && !found {
+		if body.SpoolID > 0 && !found {
 			problem(w, 409, "Diese Filamentposition ist momentan nicht verfügbar.")
 			return
 		}
+		var state string
+		_ = json.Unmarshal(d.State["/state"], &state)
+		if a.SpoolID > 0 && d.Connected && activeJobState(state) {
+			if !strings.EqualFold(state, "PAUSED") {
+				codedProblem(w, 409, "PAUSE_REQUIRED", "Pausiere den Druck, bevor du die Rolle wechselst.")
+				return
+			}
+			if current == nil || a.Baseline == nil || current.Epoch != a.Baseline.Epoch || current.Tag != a.Baseline.Tag {
+				codedProblem(w, 409, "NO_SWITCH_COUNTER", "Für den Rollenwechsel fehlt ein durchgehender Filamentzähler der bisherigen Rolle.")
+				return
+			}
+		}
+		a = switchAssignment(a, body.SpoolID, current, time.Now().UnixNano())
 	}
 	a.Version++
 	if err := s.save(key, a); err != nil {
 		problem(w, 503, "Die Rollenzuordnung konnte nicht gespeichert werden.")
 		return
 	}
+	if !body.Resolve && a.Pending > 0 {
+		if err := s.finishBooking(ctx, key, a); err != nil {
+			log.Printf("Spoolman: spool change saved, previous spool booking requires review: %v", err)
+			codedProblem(w, 502, "CHANGE_BOOKING_REVIEW", "Die Zuordnung wurde gespeichert. Prüfe die Abbuchung für die bisherige Rolle.")
+			return
+		}
+	}
 	if body.Resolve {
-		log.Printf("Spoolman: booking reviewed for printer %s, tool %s, spool #%d", body.Device, body.Tool, a.SpoolID)
+		log.Printf("Spoolman: booking processed for printer %s, tool %s", body.Device, body.Tool)
 	} else {
 		log.Printf("Spoolman: printer %s, tool %s: spool assignment #%d (0 = unassigned)", body.Device, body.Tool, a.SpoolID)
 	}

@@ -23,7 +23,7 @@ import (
 )
 
 const name = "spoolman-connect"
-const version = "0.1.15"
+const version = "0.2.0"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -82,6 +82,8 @@ type settings struct {
 }
 
 func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grants) error {
+	m.writes.Lock()
+	defer m.writes.Unlock()
 	m.confirm.Store(cfg.Confirm)
 	if grants.Data == "" {
 		return fmt.Errorf("the module requires its data directory")

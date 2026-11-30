@@ -9,8 +9,10 @@ Manage Spoolman reels and track filament usage directly in Prusa Connect Local. 
 </p>
 
 <p align="center">
-  <img src="docs/assets/overview-v0.1.10.gif" alt="Demo showing printer selection, tool cards, and the searchable spool picker" width="850">
+  <img src="docs/assets/inventory-0.2.gif" alt="Spoolman Connect inventory and spool editing demo" width="980">
 </p>
+
+[Roll change demo](docs/assets/roll-change-0.2.gif) · [Unbooked usage demo](docs/assets/unbooked-usage-0.2.gif) · [Screenshots](https://tomatemozzarella.github.io/spoolman-connect/)
 
 ## Features
 
@@ -20,7 +22,11 @@ Manage Spoolman reels and track filament usage directly in Prusa Connect Local. 
 - **Filament details.** View print temperatures, diameter, density, and other spools of the same filament when available in Spoolman.
 - **Automatic usage tracking.** Record consumption regardless of how a print starts when a spool is assigned and the firmware reports a supported extrusion counter. The extension log records assignments and usage.
 - **Filament check.** The print dialog for files on server storage compares the estimated filament use of each G-code tool with its spool's remaining weight. It flags missing assignments and insufficient filament so you can decide whether to proceed.
-- **Print with Spoolman.** The file action asks when no spools are assigned on the printer and can optionally ask you to confirm assigned spools before starting.
+- **Print with Spoolman.** The printer file action shows spool assignments per tool and asks for confirmation if any assignment is missing or a booking needs review.
+- **Unassigned usage.** On a tool card, choose a spool for each print's measured consumption. Older totals, loading or purging outside a job, and samples that cross an unclear job boundary are listed separately as usage without a roll assignment.
+- **Manual spool changes.** Pause the print and choose **Change spool** on the tool card. Save the new assignment before extruding from the new roll. With a continuous extrusion counter, the extension books consumption up to the switch to the old spool and subsequent consumption to the new spool.
+- **Inventory edits.** Users with permission to configure extensions can update a spool's location and remaining weight or archive a spool with no assignment or unresolved debit. Open the roll from the inventory table to make changes.
+- **Printer cards.** See loaded spools per tool and open the spool picker by clicking a tool.
 - **Interface.** A dedicated extension page and printer tab in English and German, with Prusa spool illustrations for light and dark themes.
 
 ## Which print action should I use?
@@ -29,7 +35,7 @@ Manage Spoolman reels and track filament usage directly in Prusa Connect Local. 
 | --- | --- |
 | **Storage → Print** for a file on the Prusa Connect server | Spoolman Connect shows estimated consumption and remaining weight for each reported G-code tool on the selected printer. Warnings are advisory. |
 | **Print** for a file already on the printer, or a start from the printer itself | The print starts without a Spoolman confirmation. The device-file API does not provide per-tool weight estimates. |
-| **Print with Spoolman** for a file already on the printer | Prompts if the printer has no assigned spools. Turn on **Confirm spool before print** to review existing assignments at each start through this action. |
+| **Print with Spoolman** for a file already on the printer | Prompts when any reported tool lacks an assignment or has a booking to review. Since these files lack per-tool weight estimates, the prompt lists all reported tools. Turn on **Confirm spool before print** to review the list every time through this action. |
 
 Usage tracking works independently of the print action. Assign the correct spool to each tool and keep Spoolman reachable from Prusa Connect Local. Tracking requires the printer firmware to report a supported extrusion counter. The extension shows the counter status on each tool card.
 
@@ -53,7 +59,7 @@ Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL re
 **Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.1.15 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.1.15.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.2.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.2.0.tar.gz -approve
 ```
 
 On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
@@ -61,8 +67,8 @@ On Windows, use the path to your Prusa Connect executable and Windows paths for 
 For the official Docker image, the example assumes the container is named `prusa_connect` and uses `/config/config.yaml`. Adjust those values to match your deployment.
 
 ```sh
-docker cp spoolman-connect-0.1.15.tar.gz prusa_connect:/tmp/spoolman-connect-0.1.15.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.1.15 -config /config/config.yaml -from /tmp/spoolman-connect-0.1.15.tar.gz -approve
+docker cp spoolman-connect-0.2.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.2.0.tar.gz
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.2.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.2.0.tar.gz -approve
 docker restart prusa_connect
 ```
 

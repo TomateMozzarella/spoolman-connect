@@ -3,15 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
+	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
 )
 
@@ -34,6 +38,7 @@ func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
 	defer server.Close()
 	s := &spoolman{base: server.URL, directory: t.TempDir(), client: server.Client()}
 	m := &module{}
+	m.spool.Store(s)
 	ctx := context.Background()
 	sampleTime := time.Now().UnixNano()
 	for _, tc := range []struct {
@@ -54,6 +59,7 @@ func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
 			t.Fatalf("unexpected booking error for spool %d: %v", tc.spool, err)
 		}
 		restarted := &module{}
+		restarted.spool.Store(s)
 		if err := restarted.track(ctx, s, key, r, sampleTime); err != nil {
 			t.Fatal(err)
 		}
@@ -129,19 +135,157 @@ func TestAdvance(t *testing.T) {
 		spool   int
 		pending float64
 	}{
-		{"measured delta", base, reading{125, 3, "tag-a"}, true, 5, 25},
-		{"duplicate telemetry", base, reading{100, 3, "tag-a"}, false, 5, 0},
-		{"stale telemetry", base, reading{85, 3, "tag-a"}, false, 5, 0},
-		{"printer counter reset", base, reading{200, 4, "tag-a"}, true, 5, 0},
-		{"tag switch", base, reading{125, 3, "tag-b"}, true, 0, 0},
-		{"unassigned", assignment{}, reading{125, 3, ""}, false, 0, 0},
-		{"ambiguous debit", assignment{SpoolID: 5, Pending: 25}, reading{150, 3, "tag-a"}, false, 5, 25},
+		{"measured delta", base, reading{MM: 125, Epoch: 3, Tag: "tag-a"}, true, 5, 25},
+		{"duplicate telemetry", base, reading{MM: 100, Epoch: 3, Tag: "tag-a"}, false, 5, 0},
+		{"stale telemetry", base, reading{MM: 85, Epoch: 3, Tag: "tag-a"}, false, 5, 0},
+		{"printer counter reset", base, reading{MM: 200, Epoch: 4, Tag: "tag-a"}, true, 5, 0},
+		{"tag switch", base, reading{MM: 125, Epoch: 3, Tag: "tag-b"}, true, 0, 0},
+		{"unassigned starts its baseline", assignment{}, reading{MM: 125, Epoch: 3, Tag: ""}, true, 0, 0},
+		{"ambiguous debit", assignment{SpoolID: 5, Pending: 25}, reading{MM: 150, Epoch: 3, Tag: "tag-a"}, false, 5, 25},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			next, changed := advance(tc.start, &tc.sample)
 			if changed != tc.changed || next.SpoolID != tc.spool || next.Pending != tc.pending {
 				t.Fatalf("advance returned %+v, changed=%v", next, changed)
+			}
+		})
+	}
+}
+
+func TestUnassignedUsageSurvivesRestartAndCounterReset(t *testing.T) {
+	s := &spoolman{base: "http://spoolman", directory: t.TempDir()}
+	key := assignmentKey(s, "printer", "0")
+	for _, sample := range []reading{
+		{MM: 100, Epoch: 1}, {MM: 175, Epoch: 1}, {MM: 175, Epoch: 1},
+		{MM: 10, Epoch: 2}, {MM: 35, Epoch: 2},
+	} {
+		m := &module{}
+		m.spool.Store(s)
+		if err := m.track(context.Background(), s, key, &sample, time.Now().UnixNano()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := s.load(key)
+	if err != nil || a.Unassigned != 100 || a.Pending != 0 || a.SpoolID != 0 {
+		t.Fatalf("got %+v, error %v; want 100 mm for later booking", a, err)
+	}
+}
+
+func TestOpenUsageSeparatesPrintsAndUnclearIntervals(t *testing.T) {
+	a := assignment{}
+	for _, r := range []reading{
+		{MM: 100}, {MM: 105, Job: &printReading{ID: "1", Name: "holder.gcode", Active: true}},
+		{MM: 125, Job: &printReading{ID: "1", Name: "holder.gcode", Active: true}},
+		{MM: 130, Job: &printReading{ID: "1"}},
+		{MM: 140, Job: &printReading{ID: "2", Name: "lid.gcode", Active: true}},
+		{MM: 155, Job: &printReading{ID: "2", Name: "lid.gcode", Active: true}},
+	} {
+		a, _ = advance(a, &r)
+	}
+	got := map[string]float64{}
+	for _, entry := range a.Prints {
+		got[entry.Name] = entry.MM
+	}
+	if len(a.Prints) != 2 || !maps.Equal(got, map[string]float64{"holder.gcode": 25, "lid.gcode": 15}) || a.Unassigned != 15 {
+		t.Fatalf("got print usage %v and %.2f mm unclassified", got, a.Unassigned)
+	}
+}
+
+func TestTagChangeKeepsAmbiguousUsageForReview(t *testing.T) {
+	a := assignment{SpoolID: 5, Baseline: &reading{MM: 100, Epoch: 1, Tag: "old"}}
+	next, changed := advance(a, &reading{MM: 134, Epoch: 1, Tag: "new"})
+	if !changed || next.SpoolID != 0 || next.Pending != 0 || next.Unassigned != 34 {
+		t.Fatalf("unexpected state after tag change: %+v", next)
+	}
+}
+
+func TestTrackingIgnoresAnOutdatedSpoolmanConfiguration(t *testing.T) {
+	s := &spoolman{base: "http://previous", directory: t.TempDir()}
+	m := &module{}
+	m.spool.Store(&spoolman{base: "http://current"})
+	key := assignmentKey(s, "printer", "0")
+	if err := m.track(context.Background(), s, key, &reading{MM: 100}, time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.load(key)
+	if err != nil || a.Baseline != nil {
+		t.Fatalf("outdated sample saved %+v (%v)", a, err)
+	}
+}
+
+func TestSwitchPreservesOldAndNewSpoolConsumption(t *testing.T) {
+	a := assignment{SpoolID: 3, Baseline: &reading{MM: 100, Epoch: 1}}
+	changed := switchAssignment(a, 9, &reading{MM: 122, Epoch: 1}, 42)
+	if changed.SpoolID != 9 || changed.PendingSpool != 3 || changed.Pending != 22 || changed.Revision != 1 {
+		t.Fatalf("switch saved %+v", changed)
+	}
+	changed.Pending, changed.PendingSpool = 0, 0
+	next, ok := advance(changed, &reading{MM: 138, Epoch: 1})
+	if !ok || next.SpoolID != 9 || next.Pending != 16 {
+		t.Fatalf("next tracking sample saved %+v", next)
+	}
+}
+
+func TestArchiveProtectsAssignedAndPendingSpools(t *testing.T) {
+	s := &spoolman{base: "http://spoolman", directory: t.TempDir()}
+	if err := s.save(assignmentKey(s, "printer", "0"), assignment{SpoolID: 4, PendingSpool: 7, Pending: 25}); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int]bool{4: true, 7: true, 9: false} {
+		if got, err := s.spoolInUse(id); err != nil || got != want {
+			t.Fatalf("spool %d in use = %v (%v), want %v", id, got, err, want)
+		}
+	}
+}
+
+func TestInventoryRoutesRequirePermissionAndPublish(t *testing.T) {
+	if _, err := routesapi.ParseFragment(openAPI); err != nil {
+		t.Fatal(err)
+	}
+	module := &module{}
+	rec := httptest.NewRecorder()
+	module.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/spools/4", strings.NewReader(`{"archived":true}`)))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous inventory mutation returned %d", rec.Code)
+	}
+}
+
+type testTransport func(*http.Request) (*http.Response, error)
+
+func (transport testTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return transport(r)
+}
+
+func TestManualBookingKeepsCurrentSpoolAndLeavesUncertainDebitForReview(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusBadGateway} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var requests int
+			client := &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+				requests++
+				var body map[string]float64
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["use_length"] != 75 ||
+					r.Method != http.MethodPut || r.URL.Path != "/api/v1/spool/17/use" {
+					t.Errorf("unexpected debit: %s %s %v (%v)", r.Method, r.URL.Path, body, err)
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+			})}
+			s := &spoolman{base: "http://spoolman", directory: t.TempDir(), client: client}
+			key := assignmentKey(s, "printer", "0")
+			intent := assignment{SpoolID: 5, PendingSpool: 17, Pending: 75, Version: 1}
+			if err := s.save(key, intent); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.finishBooking(context.Background(), key, intent); (err != nil) != (status != http.StatusOK) {
+				t.Fatalf("unexpected booking error: %v", err)
+			}
+			got, err := s.load(key)
+			want := intent
+			if status == http.StatusOK {
+				want.Pending, want.PendingSpool, want.Version = 0, 0, 2
+			}
+			if err != nil || !reflect.DeepEqual(got, want) || requests != 1 {
+				t.Fatalf("got %+v and %d requests (%v), want %+v and 1 request", got, requests, err, want)
 			}
 		})
 	}

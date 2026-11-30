@@ -1,17 +1,13 @@
 <script>
   import { onMount } from 'svelte';
   import { parseFileRef, printDialogContext } from '@prusa/connect-ui/slots';
-  import { checkFilament, filamentNeeds } from './filament.js';
+  import { checkFilament, filamentNeeds, toolLabel } from './filament.js';
 
   let { host, inventory, fileRef } = $props();
   const dialog = printDialogContext();
   const t = (key) => host.t(key);
   const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
   const grams = (value) => value === null ? '—' : `${format.format(value)} g`;
-  function toolLabel(id) {
-    const [head, ...slots] = id.split('.').map((number) => Number(number) + 1);
-    return [`${t('tool')} ${head}`, ...slots.map((slot) => `${t('slot')} ${slot}`)].join(' · ');
-  }
   let snapshot = $state({rows: [], spools: [], loading: true, connection: '', positionsError: false});
   let metadata = $state({loading: true, print: null});
   const usage = $derived(filamentNeeds(metadata.print));
@@ -52,7 +48,7 @@
       <ul>
         {#each checkFilament(usage.needed, positions, snapshot.spools) as result (result.item.index)}
           <li>
-            <strong>T{result.item.index}{result.position ? ` → ${toolLabel(result.position.tool)}` : ` `}</strong>
+            <strong>T{result.item.index}{result.position ? ` → ${toolLabel(t, result.position.tool)}` : ''}</strong>
             {#if result.item.material} · {result.item.material}{/if}
             {#if result.position?.spool_id} · #{result.position.spool_id} {result.spool?.filament.name ?? ''}{/if}
             <div>{t('preflightRequired')} {grams(result.required)} · {t('preflightAvailable')} {grams(result.available)}</div>

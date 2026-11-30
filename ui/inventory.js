@@ -8,13 +8,14 @@ export function createInventory(host) {
     for (const listen of listeners) listen(snapshot);
   }
 
-  function call(resource, body) {
+  function call(resource, body, spoolId) {
     const operation = {
-      id: body ? 'change-spoolman-position' : {
-        spools: 'list-spoolman-spools', positions: 'list-spoolman-positions', 'print-policy': 'spoolman-print-policy'
+      id: spoolId ? 'edit-spoolman-spool' : body ? 'change-spoolman-position' : {
+        spools: 'list-spoolman-spools', positions: 'list-spoolman-positions', 'print-policy': 'spoolman-print-policy',
+        'inventory-policy': 'spoolman-inventory-policy',
       }[resource],
-      method: body ? 'POST' : 'GET',
-      path: `/api/v1/modules/${host.namespace}/${resource}`,
+      method: spoolId ? 'PATCH' : body ? 'POST' : 'GET',
+      path: `/api/v1/modules/${host.namespace}/${resource}${spoolId ? `/${spoolId}` : ''}`,
       response: 'json',
       anonymous: false,
     };
@@ -58,8 +59,18 @@ export function createInventory(host) {
     return pending;
   }
 
-  async function save(row, spool, resolve) {
-    await call('positions', { device: row.device, tool: row.tool, spool_id: spool, resolve, version: row.version });
+  async function save(row, spool, resolve, book = false, print = '') {
+    try {
+      await call('positions', { device: row.device, tool: row.tool, spool_id: spool, resolve, book, print,
+        version: row.version, assignment_version: row.assignment_version });
+    } finally {
+      if (pending) await pending;
+      await refresh();
+    }
+  }
+
+  async function editSpool(spoolId, changes) {
+    await call('spools', changes, spoolId);
     if (pending) await pending;
     await refresh();
   }
@@ -68,7 +79,8 @@ export function createInventory(host) {
     let failures = 0;
     for (const row of rows) {
       try {
-        await call('positions', { device: row.device, tool: row.tool, spool_id: 0, resolve: false, version: row.version });
+        await call('positions', { device: row.device, tool: row.tool, spool_id: 0, resolve: false,
+          version: row.version, assignment_version: row.assignment_version });
       } catch {
         failures++;
       }
@@ -82,7 +94,7 @@ export function createInventory(host) {
   const timer = setInterval(refresh, 30000);
   host.signal.addEventListener('abort', () => clearInterval(timer), {once:true});
   return {
-    refresh, save, call, clearAssignments,
+    refresh, save, call, clearAssignments, editSpool,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);
@@ -90,4 +102,3 @@ export function createInventory(host) {
     },
   };
 }
-

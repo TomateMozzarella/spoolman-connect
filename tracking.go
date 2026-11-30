@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
@@ -14,17 +17,79 @@ import (
 )
 
 type reading struct {
-	MM    float64 `json:"mm"`
-	Epoch int64   `json:"epoch"`
-	Tag   string  `json:"tag,omitempty"`
+	MM    float64       `json:"mm"`
+	Epoch int64         `json:"epoch"`
+	Tag   string        `json:"tag,omitempty"`
+	Job   *printReading `json:"job,omitempty"`
+}
+
+type printReading struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Active  bool   `json:"active"`
+	Started int64  `json:"started,omitempty"`
+}
+
+type openUsage struct {
+	Name string  `json:"name"`
+	MM   float64 `json:"mm"`
 }
 
 type assignment struct {
-	SpoolID  int      `json:"spool_id"`
-	Baseline *reading `json:"baseline,omitempty"`
-	Pending  float64  `json:"pending_mm,omitempty"`
-	Assigned int64    `json:"assigned_unix_nano,omitempty"`
-	Version  uint64   `json:"version"`
+	SpoolID      int                  `json:"spool_id"`
+	Baseline     *reading             `json:"baseline,omitempty"`
+	Pending      float64              `json:"pending_mm,omitempty"`
+	PendingSpool int                  `json:"pending_spool_id,omitempty"`
+	Unassigned   float64              `json:"unassigned_mm,omitempty"`
+	Prints       map[string]openUsage `json:"prints,omitempty"`
+	LastPrint    int64                `json:"last_print,omitempty"`
+	Assigned     int64                `json:"assigned_unix_nano,omitempty"`
+	Version      uint64               `json:"version"`
+	Revision     uint64               `json:"assignment_version"`
+}
+
+func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
+	r := readingFor(tool)
+	id := string(d.State[connectorapi.JobIDPath])
+	if r == nil || id == "" || id == "null" || id == `""` {
+		return r
+	}
+	var state string
+	_ = json.Unmarshal(d.State[connectorapi.JobStatePath], &state)
+	var name string
+	_ = json.Unmarshal(d.State[connectorapi.JobDisplayPath], &name)
+	if name == "" {
+		_ = json.Unmarshal(d.State[connectorapi.JobPathPath], &name)
+		name = name[strings.LastIndexByte(name, '/')+1:]
+	}
+	var deviceState string
+	_ = json.Unmarshal(d.State["/state"], &deviceState)
+	r.Job = &printReading{ID: id, Name: name, Active: activeJobState(state) || activeJobState(deviceState)}
+	return r
+}
+
+func switchAssignment(a assignment, nextSpool int, current *reading, assignedAt int64) assignment {
+	if current != nil {
+		oldSpool := a.SpoolID
+		if previous := a.Baseline; previous != nil && previous.Epoch == current.Epoch && previous.Tag == current.Tag {
+			current.MM = max(current.MM, previous.MM)
+		}
+		a, _ = advance(a, current)
+		if a.Pending > 0 {
+			a.PendingSpool = oldSpool
+		}
+	}
+	a.SpoolID, a.Baseline, a.Assigned = nextSpool, current, assignedAt
+	a.Revision++
+	return a
+}
+
+func activeJobState(state string) bool {
+	switch strings.ToUpper(state) {
+	case "PRINTING", "PAUSED", "PAUSING", "RESUMING":
+		return true
+	}
+	return false
 }
 
 func readingFor(tool *connectorapi.Tool) *reading {
@@ -105,7 +170,7 @@ func (m *module) sample(ctx context.Context, s *spoolman) {
 			continue
 		}
 		for _, tool := range positions(d) {
-			if r := readingFor(tool); r != nil {
+			if r := jobReading(d, tool); r != nil {
 				if err := m.track(ctx, s, assignmentKey(s, d.ID, string(tool.ID)), r, started); err != nil {
 					log.Printf("Drucker %s, Position %s: %v", d.ID, tool.ID, err)
 				}
@@ -115,29 +180,79 @@ func (m *module) sample(ctx context.Context, s *spoolman) {
 }
 
 func advance(a assignment, r *reading) (assignment, bool) {
-	if a.SpoolID == 0 || a.Pending > 0 {
+	if a.Pending > 0 {
 		return a, false
 	}
 	previous := a.Baseline
+	var printKey string
+	if r.Job != nil {
+		if previous != nil && previous.Job != nil && previous.Job.Active && previous.Job.Started > 0 &&
+			previous.Job.ID == r.Job.ID {
+			r.Job.Started = previous.Job.Started
+			printKey = strconv.FormatInt(r.Job.Started, 10)
+		} else if r.Job.Active {
+			a.LastPrint = max(time.Now().UnixNano(), a.LastPrint+1)
+			r.Job.Started = a.LastPrint
+		}
+	}
 	if previous == nil || previous.Epoch != r.Epoch || previous.Tag != r.Tag {
 		// A different identified spool needs an explicit assignment.
 		if previous != nil && previous.Tag != r.Tag {
+			if previous.Epoch == r.Epoch {
+				a.Unassigned += max(0, r.MM-previous.MM)
+			}
+			if a.SpoolID > 0 {
+				a.Revision++
+			}
 			a.SpoolID = 0
 		}
 		a.Baseline = r
 		return a, true
 	}
 	if r.MM <= previous.MM {
+		if !samePrint(previous.Job, r.Job) {
+			// Record a job boundary without moving the extrusion baseline backwards.
+			r.MM = previous.MM
+			a.Baseline = r
+			return a, true
+		}
 		return a, false
 	}
 	a.Baseline = r
+	if a.SpoolID == 0 {
+		if printKey == "" || printKey == "0" {
+			a.Unassigned += r.MM - previous.MM
+		} else {
+			if a.Prints == nil {
+				a.Prints = make(map[string]openUsage)
+			}
+			entry := a.Prints[printKey]
+			entry.Name = r.Job.Name
+			if entry.Name == "" {
+				entry.Name = previous.Job.Name
+			}
+			entry.MM += r.MM - previous.MM
+			a.Prints[printKey] = entry
+		}
+		return a, true
+	}
 	a.Pending = r.MM - previous.MM
 	return a, true
+}
+
+func samePrint(a, b *printReading) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.ID == b.ID && a.Active == b.Active && a.Name == b.Name
 }
 
 func (m *module) track(ctx context.Context, s *spoolman, key string, r *reading, started int64) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
+	if m.spool.Load() != s {
+		return nil
+	}
 	a, err := s.load(key)
 	if err != nil || a.Assigned > started {
 		return err
@@ -152,15 +267,23 @@ func (m *module) track(ctx context.Context, s *spoolman, key string, r *reading,
 	if err != nil || next.Pending == 0 {
 		return err
 	}
-	if err := s.use(ctx, next.SpoolID, next.Pending); err != nil {
+	if err := s.finishBooking(ctx, key, next); err != nil {
 		return fmt.Errorf("Buchung über %.2f mm bleibt zur Prüfung offen: %w", next.Pending, err)
-	}
-	next.Pending = 0
-	next.Version++
-	if err := s.save(key, next); err != nil {
-		return err
 	}
 	log.Printf("Spoolman: booked %.2f mm to spool #%d", next.Baseline.MM-a.Baseline.MM, next.SpoolID)
 	return nil
 }
 
+// The caller holds the write lock and has already persisted the debit intent.
+func (s *spoolman) finishBooking(ctx context.Context, key string, a assignment) error {
+	target := a.PendingSpool
+	if target == 0 {
+		target = a.SpoolID
+	}
+	if err := s.use(ctx, target, a.Pending); err != nil {
+		return err
+	}
+	a.Pending, a.PendingSpool = 0, 0
+	a.Version++
+	return s.save(key, a)
+}

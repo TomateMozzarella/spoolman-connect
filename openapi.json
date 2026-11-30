@@ -2,10 +2,35 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.1.15",
+    "version": "0.2.0",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
+    "/inventory-policy": {
+      "get": {
+        "operationId": "spoolman-inventory-policy",
+        "summary": "Read inventory edit permission",
+        "description": "Reports whether the caller may edit the shared Spoolman inventory.",
+        "responses": {"200": {"description": "Inventory edit permission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"edit": {"type": "boolean"}}}}}}}
+      }
+    },
+    "/spools/{id}": {
+      "patch": {
+        "operationId": "edit-spoolman-spool",
+        "summary": "Edit or archive a spool",
+        "description": "Requires configure_resource on the sink kind.",
+        "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "integer", "minimum": 1}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {
+          "type": "object",
+          "properties": {
+            "location": {"type": "string", "maxLength": 256},
+            "remaining_weight": {"type": "number", "minimum": 0},
+            "archived": {"type": "boolean"}
+          }
+        }}}},
+        "responses": {"200": {"description": "The edit was saved.", "content": {"application/json": {"schema": {"type": "object", "properties": {"saved": {"type": "boolean"}}}}}}}
+      }
+    },
     "/print-policy": {
       "get": {
         "operationId": "spoolman-print-policy",
@@ -26,23 +51,26 @@
       "get": {
         "operationId": "list-spoolman-positions",
         "summary": "List printer positions",
-        "description": "Shows spool assignments and unresolved bookings for visible tools.",
+        "description": "Shows spool assignments, unassigned usage, and unresolved bookings for visible tools.",
         "responses": {"200": {"$ref": "#/components/responses/Rows"}}
       },
       "post": {
         "operationId": "change-spoolman-position",
-        "summary": "Change the assignment or acknowledge an unresolved booking",
-        "description": "Requires permission to operate the printer. Acknowledge only after checking the booking in Spoolman.",
+        "summary": "Change the assignment, book unassigned usage, or acknowledge an unresolved booking",
+        "description": "Requires permission to operate the printer and the current position version. To book previously unassigned usage, set book and specify the destination spool. Acknowledge unresolved bookings only after checking them in Spoolman.",
         "requestBody": {
           "required": true,
           "content": {"application/json": {"schema": {
             "type": "object",
-            "required": ["device", "tool"],
+            "required": ["device", "tool", "version"],
             "properties": {
               "device": {"type": "string"},
               "tool": {"type": "string"},
               "spool_id": {"type": "integer", "minimum": 0},
               "resolve": {"type": "boolean"},
+              "book": {"type": "boolean"},
+              "print": {"type": "string"},
+              "assignment_version": {"type": "integer", "minimum": 0},
               "version": {"type": "integer", "minimum": 0}
             }
           }}}
