@@ -23,7 +23,7 @@ import (
 )
 
 const name = "spoolman-connect"
-const version = "0.2.0"
+const version = "0.2.1"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -35,11 +35,11 @@ func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (stdio) Close() error                { return os.Stdin.Close() }
 
 type module struct {
-	fleet   *deviceapi.Client
-	access  *accessapi.Client
-	spool   atomic.Pointer[spoolman]
-	confirm atomic.Bool
-	writes  sync.Mutex
+	fleet       *deviceapi.Client
+	access      *accessapi.Client
+	spool       atomic.Pointer[spoolman]
+	printPolicy atomic.Pointer[printPreferences]
+	writes      sync.Mutex
 }
 
 func main() {
@@ -77,14 +77,29 @@ func run() error {
 }
 
 type settings struct {
-	URL     string `json:"spoolman_url"`
-	Confirm bool   `json:"confirm_spool_before_print"`
+	URL              string `json:"spoolman_url"`
+	Confirm          *bool  `json:"confirm_spool_before_print"`
+	MaterialWarning  *bool  `json:"preflight_material_warning"`
+	SpoolSuggestions *bool  `json:"preflight_spool_suggestions"`
+}
+
+type printPreferences struct {
+	Confirm          bool `json:"confirm"`
+	MaterialWarning  bool `json:"material_warning"`
+	SpoolSuggestions bool `json:"spool_suggestions"`
 }
 
 func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grants) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
-	m.confirm.Store(cfg.Confirm)
+	policy := &printPreferences{
+		Confirm:          cfg.Confirm == nil || *cfg.Confirm,
+		MaterialWarning:  cfg.MaterialWarning == nil || *cfg.MaterialWarning,
+		SpoolSuggestions: cfg.SpoolSuggestions == nil || *cfg.SpoolSuggestions,
+	}
+	m.printPolicy.Store(policy)
+	log.Printf("Spoolman event=print_preferences confirm=%t material_warning=%t spool_suggestions=%t",
+		policy.Confirm, policy.MaterialWarning, policy.SpoolSuggestions)
 	if grants.Data == "" {
 		return fmt.Errorf("the module requires its data directory")
 	}

@@ -1,8 +1,8 @@
 name: spoolman-connect
 title: Spoolman Connect
-summary: See what's loaded on each tool or MMU slot, check filament before printing, and manage Spoolman stock and usage from Prusa Connect Local.
+summary: See what's loaded on printer tools, MMU slots, and INDX positions, check filament before printing, and manage Spoolman stock and usage from Prusa Connect Local.
 kind: sink
-version: 0.2.0
+version: 0.2.1
 license: MIT
 contract_major: 1
 needs:
@@ -27,9 +27,17 @@ checks:
   - operate
   - configure_resource
 options:
+  - key: preflight_material_warning
+    type: bool
+    default: "true"
+    summary: Warn when the assigned spool material differs from the sliced file.
+  - key: preflight_spool_suggestions
+    type: bool
+    default: "true"
+    summary: Suggest matching spools with enough recorded filament in the print dialog.
   - key: confirm_spool_before_print
     type: bool
-    default: "false"
+    default: "true"
     summary: Confirm the assigned reels before starting a job with the Print with Spoolman file action.
   - key: spoolman_url
     type: string

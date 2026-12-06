@@ -1,6 +1,6 @@
 # Spoolman Connect
 
-Manage Spoolman reels and track filament usage directly in Prusa Connect Local. Works with single-tool printers, toolchangers, and MMU slots.
+See which spools are assigned to your printer tools, MMU slots, and INDX positions in Prusa Connect Local. Check filament before printing, track measured usage in Spoolman, and book unassigned usage by print. You can also edit your spool inventory directly in Connect.
 
 **[Download the latest release](https://github.com/TomateMozzarella/spoolman-connect/releases/latest)**
 
@@ -67,9 +67,13 @@ See the spool picker, inventory editing, usage reconciliation, and the filament 
 | --- | --- |
 | **Storage → Print** for a file on the Prusa Connect server | Spoolman Connect shows estimated consumption and remaining weight for each reported G-code tool on the selected printer. Warnings are advisory. |
 | **Print** for a file already on the printer, or a start from the printer itself | The print starts without a Spoolman confirmation. The device-file API does not provide per-tool weight estimates. |
-| **Print with Spoolman** for a file already on the printer | Prompts when any reported tool lacks an assignment or has a booking to review. Since these files lack per-tool weight estimates, the prompt lists all reported tools. Turn on **Confirm spool before print** to review the list every time through this action. |
+| **Print with Spoolman** for a file already on the printer | By default, asks you to confirm the reported tool assignments. With **Confirm spool before print** disabled, it still asks when an assignment is missing or a booking needs review. |
 
 Usage tracking works independently of the print action. Assign the correct spool to each tool and keep Spoolman reachable from Prusa Connect Local. Tracking requires the printer firmware to report a supported extrusion counter. The extension shows the counter status on each tool card.
+
+In the print dialog for server-stored files, material warnings and spool suggestions can be turned off independently in the extension settings. The manual picker offers all active spools, including materials and weights that differ from the slicer's requirements. Any warning is advisory.
+
+The extension's **Log** tab records assignments (previous and new spool IDs), automatic and manual bookings, inventory edits, and bookings that need review. Booking entries identify the printer, tool, spool, and length in millimetres.
 
 ## Switching from a local installation to the Marketplace
 
@@ -91,7 +95,7 @@ Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL re
 **Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.2.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.2.0.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.2.1 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.2.1.tar.gz -approve
 ```
 
 On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
@@ -99,8 +103,8 @@ On Windows, use the path to your Prusa Connect executable and Windows paths for 
 For the official Docker image, the example assumes the container is named `prusa_connect` and uses `/config/config.yaml`. Adjust those values to match your deployment.
 
 ```sh
-docker cp spoolman-connect-0.2.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.2.0.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.2.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.2.0.tar.gz -approve
+docker cp spoolman-connect-0.2.1.tar.gz prusa_connect:/tmp/spoolman-connect-0.2.1.tar.gz
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.2.1 -config /config/config.yaml -from /tmp/spoolman-connect-0.2.1.tar.gz -approve
 docker restart prusa_connect
 ```
 

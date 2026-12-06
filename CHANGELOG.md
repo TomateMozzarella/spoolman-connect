@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- Show tools that need review first and fold away passing checks in larger tool lists.
+- Rank spool suggestions by the sliced color when available, and put the spool search above the suggestions in the picker.
+- Let the inventory table use the full available width and label the action for an assigned tool “Change spool”, including when the printer is offline.
+- Optionally warn if the assigned spool material differs from the sliced file.
+- Optionally suggest suitable spools in the print dialog based on material and remaining weight. The manual picker still offers all active spools.
+- Keep the filament check compact and show suggestions in the expandable spool picker.
+- Enable spool confirmation by default for the printer file action.
+- Record assignment changes, usage bookings, inventory edits, and uncertain debits with consistent event names in the extension log.
+- Match explicit spool IDs exactly and omit the Spoolman URL path from transport errors in logs.
+
 ## 0.2.0
 
 - Show missing spool assignments per tool when starting a printer file with Spoolman.

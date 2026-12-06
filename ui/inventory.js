@@ -59,10 +59,10 @@ export function createInventory(host) {
     return pending;
   }
 
-  async function save(row, spool, resolve, book = false, print = '') {
+  async function save(row, spool, resolve, book = false, print = '', source) {
     try {
       await call('positions', { device: row.device, tool: row.tool, spool_id: spool, resolve, book, print,
-        version: row.version, assignment_version: row.assignment_version });
+        version: row.version, assignment_version: row.assignment_version, source });
     } finally {
       if (pending) await pending;
       await refresh();

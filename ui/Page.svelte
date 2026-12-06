@@ -1,6 +1,6 @@
 <script>
   import { spoolPos, spoolNeg } from './spool-art.js';
-  import { toolLabel as formatToolLabel } from './filament.js';
+  import { colourGroup, hexColour, toolLabel as formatToolLabel } from './filament.js';
   import { onMount, tick } from 'svelte';
 
   let { host, inventory, deviceId = '' } = $props();
@@ -274,33 +274,12 @@
     return formatToolLabel(t, tool);
   }
 
-  function hexOf(spool) {
-    const hex = spool.filament.color_hex?.replace(/^#/, '');
-    return /^[a-f0-9]{6}$/i.test(hex ?? '') ? hex : '';
-  }
-
   function color(spool) {
-    const hex = hexOf(spool);
-    return hex ? `#${hex}` : 'var(--muted-foreground, #888)';
+    return hexColour(spool.filament.color_hex) || 'var(--muted-foreground, #888)';
   }
 
   function colorGroup(spool) {
-    const hex = hexOf(spool);
-    if (!hex) return 'unknown';
-    const [r,g,b] = hex.match(/../g).map((part) => parseInt(part,16)/255);
-    const max = Math.max(r,g,b);
-    const min = Math.min(r,g,b);
-    const spread = max - min;
-    if (max < .16) return 'black';
-    if (spread / max < .18) return min > .8 ? 'white' : 'gray';
-    const hue = ((max === r ? (g-b)/spread : max === g ? 2+(b-r)/spread : 4+(r-g)/spread) * 60 + 360) % 360;
-    if (hue >= 345 || hue < 16) return 'red';
-    if (hue < 45) return max < .62 ? 'brown' : 'orange';
-    if (hue < 72) return 'yellow';
-    if (hue < 165) return 'green';
-    if (hue < 255) return 'blue';
-    if (hue < 295) return 'purple';
-    return 'pink';
+    return colourGroup(spool.filament.color_hex);
   }
 
   onMount(() => inventory.subscribe((snapshot) => { data = snapshot; }));
@@ -398,7 +377,7 @@
               <button class="open-usage-button" type="button" onclick={() => showBookings(row)}>{t('openUsage')} ({openCount})</button>
             {/if}
             <div class="card-actions">
-              <button type="button" aria-expanded={pickerKey === key} onclick={() => chooseFor(row)} disabled={saving || positionsError || connection !== 'ready'}>{t(row.printing && row.spool_id ? 'changeSpool' : 'chooseSpool')}</button>
+              <button type="button" aria-expanded={pickerKey === key} onclick={() => chooseFor(row)} disabled={saving || positionsError || connection !== 'ready'}>{t(row.spool_id ? 'changeSpool' : 'chooseSpool')}</button>
               <button class="release-button" type="button" onclick={() => save(row, 0)}
                 disabled={!row.spool_id || saving || positionsError || connection !== 'ready'}>{t('unassign')}</button>
               {#if pickerKey === key}
@@ -704,7 +683,7 @@
   dd { margin: 0; font-weight: 600; }
   .related li { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: .35rem .7rem; padding: .55rem 0; border-bottom: 1px solid var(--border, #777); }
   .related li .muted, .related progress { grid-column: 1 / -1; margin: 0; }
-  .table-scroll { max-width: 112rem; overflow-x: auto; }
+  .table-scroll { overflow-x: auto; }
   table { width: 100%; min-width: 74rem; table-layout: fixed; border-collapse: collapse; text-align: left; }
   th:nth-child(1) { width: 8%; }
   th:nth-child(2) { width: 20%; }

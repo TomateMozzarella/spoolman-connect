@@ -38,6 +38,85 @@ export function checkFilament(needed, positions, spools) {
       !spool ? 'preflightSpoolUnavailable' :
       total !== null && available !== null && total > available ? 'preflightShort' :
       required === null || available === null ? 'preflightUnknownWeight' : 'preflightEnough';
-    return { ...result, available, total, status };
+    const expectedMaterial = material(result.item.material);
+    const assignedMaterial = material(spool?.filament?.material);
+    const materialMismatch = Boolean(expectedMaterial && assignedMaterial && expectedMaterial !== assignedMaterial);
+    return { ...result, available, total, status, materialMismatch };
   });
+}
+
+function material(value) {
+  return value?.trim().toLowerCase() || '';
+}
+
+export function hexColour(value) {
+  const hex = typeof value === 'string' ? value.replace(/^#/, '') : '';
+  return /^[\da-f]{6}$/i.test(hex) ? `#${hex.toLowerCase()}` : '';
+}
+
+function rgb(hex) {
+  return hex.slice(1).match(/../g).map((part) => parseInt(part, 16));
+}
+
+export function colourGroup(value) {
+  const hex = hexColour(value);
+  if (!hex) return 'unknown';
+  const [r, g, b] = rgb(hex).map((channel) => channel / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const spread = max - min;
+  if (max < .16) return 'black';
+  if (spread / max < .18) return min > .8 ? 'white' : 'gray';
+  const hue = ((max === r ? (g-b)/spread : max === g ? 2+(b-r)/spread : 4+(r-g)/spread) * 60 + 360) % 360;
+  if (hue >= 345 || hue < 16) return 'red';
+  if (hue < 45) return max < .62 ? 'brown' : 'orange';
+  if (hue < 72) return 'yellow';
+  if (hue < 165) return 'green';
+  if (hue < 255) return 'blue';
+  if (hue < 295) return 'purple';
+  return 'pink';
+}
+
+export function matchesSpool(spool, query, colourName) {
+  const fields = [spool.id, spool.filament?.name, spool.filament?.material,
+    hexColour(spool.filament?.color_hex), colourName].join(' ').toLowerCase();
+  return query.toLowerCase().trim().split(/\s+/).every((part) => /^#\d+$/.test(part)
+    ? part.slice(1) === String(spool.id)
+    : fields.includes(part));
+}
+
+export function groupPreflightResults(results, materialWarning) {
+  const review = [];
+  const ready = [];
+  for (const result of results) {
+    const needsReview = result.status !== 'preflightEnough' || (materialWarning && result.materialMismatch);
+    (needsReview ? review : ready).push(result);
+  }
+  return {review, ready};
+}
+
+export function suggestSpools(result, results, spools) {
+  const expected = material(result.item.material);
+  if (!result.position || result.position.pending_mm > 0 || !expected || result.required === null ||
+      (result.status === 'preflightEnough' && !result.materialMismatch)) return [];
+  const needed = results.filter((other) => other.position === result.position);
+  if (needed.some((other) => other.required === null || material(other.item.material) !== expected)) return [];
+  const toolWeight = needed.reduce((sum, other) => sum + other.required, 0);
+  const colours = new Set(needed.map((other) => hexColour(other.item.colour)).filter(Boolean));
+  const target = colours.size === 1 ? rgb([...colours][0]) : null;
+  return spools.flatMap((spool) => {
+    if (spool.archived || spool.id === result.spool?.id || material(spool.filament?.material) !== expected ||
+        !Number.isFinite(spool.remaining_weight)) return [];
+    const otherUses = results.filter((other) => other.position !== result.position && other.spool?.id === spool.id);
+    if (otherUses.some((other) => other.required === null)) return [];
+    const margin = spool.remaining_weight - toolWeight - otherUses.reduce((sum, other) => sum + other.required, 0);
+    if (margin < 0) return [];
+    const hex = hexColour(spool.filament?.color_hex);
+    const distance = target && hex
+      ? rgb(hex).reduce((sum, channel, index) => sum + (channel - target[index]) ** 2, 0)
+      : target ? Infinity : 0;
+    return [{spool, margin, distance}];
+  }).sort((a, b) => (a.distance === b.distance ? 0 : a.distance - b.distance) ||
+    a.margin - b.margin || a.spool.id - b.spool.id)
+    .slice(0, 3).map(({spool}) => spool);
 }

@@ -171,8 +171,8 @@ func (m *module) sample(ctx context.Context, s *spoolman) {
 		}
 		for _, tool := range positions(d) {
 			if r := jobReading(d, tool); r != nil {
-				if err := m.track(ctx, s, assignmentKey(s, d.ID, string(tool.ID)), r, started); err != nil {
-					log.Printf("Drucker %s, Position %s: %v", d.ID, tool.ID, err)
+				if err := m.track(ctx, s, d.ID, string(tool.ID), r, started); err != nil {
+					log.Printf("Spoolman event=tracking_failed device=%q tool=%q error=%q", d.ID, tool.ID, err)
 				}
 			}
 		}
@@ -247,12 +247,13 @@ func samePrint(a, b *printReading) bool {
 	return a.ID == b.ID && a.Active == b.Active && a.Name == b.Name
 }
 
-func (m *module) track(ctx context.Context, s *spoolman, key string, r *reading, started int64) error {
+func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r *reading, started int64) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	if m.spool.Load() != s {
 		return nil
 	}
+	key := assignmentKey(s, device, tool)
 	a, err := s.load(key)
 	if err != nil || a.Assigned > started {
 		return err
@@ -264,13 +265,23 @@ func (m *module) track(ctx context.Context, s *spoolman, key string, r *reading,
 	// Persist intent and the new baseline before sending a non-idempotent debit.
 	next.Version++
 	err = s.save(key, next)
-	if err != nil || next.Pending == 0 {
+	if err != nil {
 		return err
 	}
-	if err := s.finishBooking(ctx, key, next); err != nil {
-		return fmt.Errorf("Buchung über %.2f mm bleibt zur Prüfung offen: %w", next.Pending, err)
+	if next.SpoolID != a.SpoolID {
+		log.Printf("Spoolman event=tag_changed device=%q tool=%q old_spool=%d unassigned_mm=%.2f",
+			device, tool, a.SpoolID, next.Unassigned-a.Unassigned)
+	} else if next.SpoolID == 0 && a.Baseline != nil && a.Baseline.Epoch == r.Epoch &&
+		a.Baseline.Tag == r.Tag && r.MM > a.Baseline.MM {
+		log.Printf("Spoolman event=unassigned_usage device=%q tool=%q mm=%.2f", device, tool, r.MM-a.Baseline.MM)
 	}
-	log.Printf("Spoolman: booked %.2f mm to spool #%d", next.Baseline.MM-a.Baseline.MM, next.SpoolID)
+	if next.Pending == 0 {
+		return nil
+	}
+	if err := s.finishBooking(ctx, key, next); err != nil {
+		return fmt.Errorf("booking pending spool=%d mm=%.2f: %w", next.SpoolID, next.Pending, err)
+	}
+	log.Printf("Spoolman event=automatic_booking device=%q tool=%q spool=%d mm=%.2f", device, tool, next.SpoolID, next.Pending)
 	return nil
 }
 

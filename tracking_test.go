@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -55,12 +56,12 @@ func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &reading{MM: 100 + tc.length, Epoch: 2}
-		if err := m.track(ctx, s, key, r, sampleTime); (err != nil) != (tc.spool == 33) {
+		if err := m.track(ctx, s, tc.device, tc.tool, r, sampleTime); (err != nil) != (tc.spool == 33) {
 			t.Fatalf("unexpected booking error for spool %d: %v", tc.spool, err)
 		}
 		restarted := &module{}
 		restarted.spool.Store(s)
-		if err := restarted.track(ctx, s, key, r, sampleTime); err != nil {
+		if err := restarted.track(ctx, s, tc.device, tc.tool, r, sampleTime); err != nil {
 			t.Fatal(err)
 		}
 		saved, err := s.load(key)
@@ -162,7 +163,7 @@ func TestUnassignedUsageSurvivesRestartAndCounterReset(t *testing.T) {
 	} {
 		m := &module{}
 		m.spool.Store(s)
-		if err := m.track(context.Background(), s, key, &sample, time.Now().UnixNano()); err != nil {
+		if err := m.track(context.Background(), s, "printer", "0", &sample, time.Now().UnixNano()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,7 +206,7 @@ func TestTrackingIgnoresAnOutdatedSpoolmanConfiguration(t *testing.T) {
 	m := &module{}
 	m.spool.Store(&spoolman{base: "http://current"})
 	key := assignmentKey(s, "printer", "0")
-	if err := m.track(context.Background(), s, key, &reading{MM: 100}, time.Now().UnixNano()); err != nil {
+	if err := m.track(context.Background(), s, "printer", "0", &reading{MM: 100}, time.Now().UnixNano()); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.load(key)
@@ -248,6 +249,45 @@ func TestInventoryRoutesRequirePermissionAndPublish(t *testing.T) {
 	module.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPatch, "/spools/4", strings.NewReader(`{"archived":true}`)))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("anonymous inventory mutation returned %d", rec.Code)
+	}
+}
+
+func TestSpoolmanTransportErrorDoesNotExposeURLPath(t *testing.T) {
+	s := &spoolman{
+		base: "http://spoolman/private-proxy-path",
+		client: &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+			return nil, context.DeadlineExceeded
+		})},
+	}
+	err := s.request(context.Background(), http.MethodGet, "", nil, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "private-proxy-path") {
+		t.Fatalf("unexpected transport error: %v", err)
+	}
+}
+
+func TestPreflightPreferencesCanBeDisabledIndependently(t *testing.T) {
+	m := &module{}
+	grants := wirerpc.Grants{Data: t.TempDir()}
+	off := false
+	for _, tc := range []struct {
+		cfg  settings
+		want printPreferences
+	}{
+		{settings{}, printPreferences{Confirm: true, MaterialWarning: true, SpoolSuggestions: true}},
+		{settings{MaterialWarning: &off}, printPreferences{Confirm: true, SpoolSuggestions: true}},
+		{settings{SpoolSuggestions: &off}, printPreferences{Confirm: true, MaterialWarning: true}},
+		{settings{MaterialWarning: &off, SpoolSuggestions: &off}, printPreferences{Confirm: true}},
+		{settings{Confirm: &off}, printPreferences{MaterialWarning: true, SpoolSuggestions: true}},
+	} {
+		if err := m.configure(context.Background(), tc.cfg, grants); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		m.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/print-policy", nil))
+		var got printPreferences
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != tc.want {
+			t.Fatalf("got %+v (%v), want %+v", got, err, tc.want)
+		}
 	}
 }
 

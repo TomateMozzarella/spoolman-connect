@@ -46,7 +46,11 @@ func (m *module) routes() http.Handler {
 	mux.HandleFunc("GET /inventory-policy", m.inventoryPolicy)
 	mux.HandleFunc("PATCH /spools/{id}", m.editSpool)
 	mux.HandleFunc("GET /print-policy", func(w http.ResponseWriter, _ *http.Request) {
-		jsonResponse(w, map[string]bool{"confirm": m.confirm.Load()})
+		policy := m.printPolicy.Load()
+		if policy == nil {
+			policy = &printPreferences{Confirm: true, MaterialWarning: true, SpoolSuggestions: true}
+		}
+		jsonResponse(w, policy)
 	})
 	mux.HandleFunc("POST /positions", m.assign)
 	return mux
@@ -161,9 +165,16 @@ func (m *module) editSpool(w http.ResponseWriter, r *http.Request) {
 	}
 	data, _ := json.Marshal(patch)
 	if err := s.request(r.Context(), http.MethodPatch, path, bytes.NewReader(data), nil); err != nil {
-		log.Printf("Spoolman inventory update: %v", err)
+		log.Printf("Spoolman event=inventory_update_failed spool=%d error=%q", id, err)
 		problem(w, 502, "Spoolman konnte die Inventaränderung nicht speichern.")
 		return
+	}
+	if patch.Remaining != nil {
+		log.Printf("Spoolman event=inventory_update spool=%d remaining_g=%.2f location_changed=%t archived=%t",
+			id, *patch.Remaining, patch.Location != nil, patch.Archived)
+	} else {
+		log.Printf("Spoolman event=inventory_update spool=%d location_changed=%t archived=%t",
+			id, patch.Location != nil, patch.Archived)
 	}
 	jsonResponse(w, map[string]bool{"saved": true})
 }
@@ -255,6 +266,7 @@ type change struct {
 	Print    string  `json:"print,omitempty"`
 	Version  *uint64 `json:"version"`
 	Revision *uint64 `json:"assignment_version,omitempty"`
+	Source   string  `json:"source,omitempty"`
 }
 
 func (m *module) canOperate(ctx context.Context, principal, device string) bool {
@@ -279,7 +291,8 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 	if err := dec.Decode(&body); err != nil || dec.Decode(new(any)) != io.EOF ||
 		body.Device == "" || body.Tool == "" || body.SpoolID < 0 || body.Version == nil ||
 		(body.Resolve && (body.Book || body.SpoolID != 0)) || (body.Book && body.SpoolID == 0) ||
-		(body.Print != "" && !body.Book) {
+		(body.Print != "" && !body.Book) ||
+		(body.Source != "" && (body.Source != "preflight" || body.Book || body.Resolve || body.SpoolID == 0)) {
 		problem(w, 400, "Ungültige Rollenzuordnung.")
 		return
 	}
@@ -291,13 +304,6 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 	}
 	m.writes.Lock()
 	defer m.writes.Unlock()
-	if !body.Resolve && body.SpoolID > 0 {
-		var selected spool
-		if err := s.request(ctx, http.MethodGet, fmt.Sprintf("/%d", body.SpoolID), nil, &selected); err != nil || selected.Archived || selected.ID != body.SpoolID {
-			problem(w, 422, "Diese aktive Spoolman-Rolle konnte nicht geladen werden.")
-			return
-		}
-	}
 	key := assignmentKey(s, body.Device, body.Tool)
 	a, err := s.load(key)
 	if err != nil {
@@ -311,6 +317,21 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 	if stale || m.spool.Load() != s {
 		problem(w, 409, "Die Zuordnung oder Buchung wurde seit dem letzten Laden geändert.")
 		return
+	}
+	if !body.Resolve && body.SpoolID > 0 {
+		var selected spool
+		if err := s.request(ctx, http.MethodGet, fmt.Sprintf("/%d", body.SpoolID), nil, &selected); err != nil || selected.Archived || selected.ID != body.SpoolID {
+			problem(w, 422, "Diese aktive Spoolman-Rolle konnte nicht geladen werden.")
+			return
+		}
+	}
+	previousSpool, previousPending, pendingSpool := a.SpoolID, a.Pending, a.PendingSpool
+	if pendingSpool == 0 {
+		pendingSpool = a.SpoolID
+	}
+	source := body.Source
+	if source == "" {
+		source = "tool_assignment"
 	}
 	if body.Book {
 		mm := a.Unassigned
@@ -333,11 +354,13 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.finishBooking(ctx, key, a); err != nil {
-			log.Printf("Spoolman: manual booking requires review: %v", err)
+			log.Printf("Spoolman event=manual_booking_review device=%q tool=%q spool=%d mm=%.2f print=%q error=%q",
+				body.Device, body.Tool, a.PendingSpool, mm, body.Print, err)
 			codedProblem(w, 502, "BOOKING_REVIEW", "Prüfe die Buchung in Spoolman, bevor du sie bestätigst.")
 			return
 		}
-		log.Printf("Spoolman: booked %.2f mm of unassigned usage to spool #%d for printer %s, tool %s", a.Pending, a.PendingSpool, body.Device, body.Tool)
+		log.Printf("Spoolman event=manual_booking device=%q tool=%q spool=%d mm=%.2f print=%q",
+			body.Device, body.Tool, a.PendingSpool, mm, body.Print)
 		jsonResponse(w, map[string]bool{"saved": true})
 		return
 	} else if body.Resolve {
@@ -396,15 +419,18 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 	}
 	if !body.Resolve && a.Pending > 0 {
 		if err := s.finishBooking(ctx, key, a); err != nil {
-			log.Printf("Spoolman: spool change saved, previous spool booking requires review: %v", err)
+			log.Printf("Spoolman event=assignment_saved_booking_needs_review device=%q tool=%q old_spool=%d new_spool=%d source=%s mm=%.2f error=%q",
+				body.Device, body.Tool, previousSpool, a.SpoolID, source, a.Pending, err)
 			codedProblem(w, 502, "CHANGE_BOOKING_REVIEW", "Die Zuordnung wurde gespeichert. Prüfe die Abbuchung für die bisherige Rolle.")
 			return
 		}
 	}
 	if body.Resolve {
-		log.Printf("Spoolman: booking processed for printer %s, tool %s", body.Device, body.Tool)
+		log.Printf("Spoolman event=booking_acknowledged device=%q tool=%q spool=%d mm=%.2f",
+			body.Device, body.Tool, pendingSpool, previousPending)
 	} else {
-		log.Printf("Spoolman: printer %s, tool %s: spool assignment #%d (0 = unassigned)", body.Device, body.Tool, a.SpoolID)
+		log.Printf("Spoolman event=assignment_saved device=%q tool=%q old_spool=%d new_spool=%d source=%s booked_to_previous_mm=%.2f",
+			body.Device, body.Tool, previousSpool, a.SpoolID, source, a.Pending)
 	}
 	jsonResponse(w, map[string]bool{"saved": true})
 }

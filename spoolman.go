@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 )
@@ -51,6 +52,10 @@ func (s *spoolman) request(ctx context.Context, method, path string, body io.Rea
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
+		if requestErr, ok := err.(*url.Error); ok {
+			// A reverse proxy may put sensitive routing information in the base path.
+			return fmt.Errorf("Spoolman %s: %w", method, requestErr.Err)
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -68,4 +73,3 @@ func (s *spoolman) use(ctx context.Context, id int, mm float64) error {
 	reqBody := struct{ io.Reader }{strings.NewReader(fmt.Sprintf(`{"use_length":%g}`, mm))}
 	return s.request(ctx, http.MethodPut, fmt.Sprintf("/%d/use", id), reqBody, nil)
 }
-

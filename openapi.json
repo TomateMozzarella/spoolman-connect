@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.2.0",
+    "version": "0.2.1",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
@@ -35,8 +35,8 @@
       "get": {
         "operationId": "spoolman-print-policy",
         "summary": "Read the print confirmation preference",
-        "description": "Returns the confirmation preference for the Spoolman printer file action.",
-        "responses": {"200": {"description": "The current preference.", "content": {"application/json": {"schema": {"type":"object","properties":{"confirm":{"type":"boolean"}}}}}}}
+        "description": "Returns the confirmation preference for printer files and the advisory preferences for the storage print dialog.",
+        "responses": {"200": {"description": "The current print preferences.", "content": {"application/json": {"schema": {"type":"object","properties":{"confirm":{"type":"boolean"},"material_warning":{"type":"boolean"},"spool_suggestions":{"type":"boolean"}}}}}}}
       }
     },
     "/spools": {
@@ -70,6 +70,7 @@
               "resolve": {"type": "boolean"},
               "book": {"type": "boolean"},
               "print": {"type": "string"},
+              "source": {"type": "string", "enum": ["preflight"]},
               "assignment_version": {"type": "integer", "minimum": 0},
               "version": {"type": "integer", "minimum": 0}
             }

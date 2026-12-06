@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkFilament, filamentNeeds } from './filament.js';
+import { checkFilament, colourGroup, filamentNeeds, groupPreflightResults, matchesSpool, suggestSpools } from './filament.js';
 
 test('uses only reported filaments and preserves unknown requirements', () => {
   const items = [
@@ -32,4 +32,58 @@ test('distinguishes sufficient, unknown, unlisted and unresolved rolls', () => {
   const stock = [{id: 1, remaining_weight: 10}, {id: 2}, {id: 4, remaining_weight: 30}];
   assert.deepEqual(checkFilament(items, positions, stock).map((result) => result.status),
     ['preflightEnough', 'preflightUnknownWeight', 'preflightSpoolUnavailable', 'preflightPending']);
+});
+
+test('flags a material mismatch and accounts for other uses of a suggested spool', () => {
+  const items = [
+    {index: 0, material: ' PETG ', filament_g: 60},
+    {index: 1, material: 'PETG', filament_g: 55},
+  ];
+  const positions = [{gcode_tools: [0], spool_id: 1}, {gcode_tools: [1], spool_id: 2}];
+  const spools = [
+    {id: 1, filament: {material:'PLA'}, remaining_weight: 200},
+    {id: 2, filament: {material:'PETG'}, remaining_weight: 100},
+    {id: 3, filament: {material:'PETG'}, remaining_weight: 59},
+    {id: 4, filament: {material:'petg'}, remaining_weight: 65},
+    {id: 5, filament: {material:'PETG'}, remaining_weight: 80, archived: true},
+  ];
+  const results = checkFilament(items, positions, spools);
+  assert.equal(results[0].materialMismatch, true);
+  assert.equal(results[1].materialMismatch, false);
+  assert.deepEqual(suggestSpools(results[0], results, spools).map((spool) => spool.id), [4]);
+});
+
+test('ranks exact and similar colors before weight, with weight fallback for missing color', () => {
+  const positions = [{gcode_tools: [0], spool_id: 0}];
+  const spools = [
+    {id: 1, remaining_weight: 101, filament: {material:'PLA'}},
+    {id: 2, remaining_weight: 110, filament: {material:'PLA', color_hex:'FF0000'}},
+    {id: 3, remaining_weight: 135, filament: {material:'PLA', color_hex:'467965'}},
+    {id: 4, remaining_weight: 120, filament: {material:'PLA', color_hex:'497A69'}},
+    {id: 5, remaining_weight: 99, filament: {material:'PLA', color_hex:'467965'}},
+  ];
+  for (const [colour, expected] of [['#467965', [3, 4, 2]], [undefined, [1, 2, 4]]]) {
+    const results = checkFilament([{index:0, material:'PLA', filament_g:100, colour}], positions, spools);
+    assert.deepEqual(suggestSpools(results[0], results, spools).map((spool) => spool.id), expected);
+  }
+});
+
+test('search finds localized colors, names and spool IDs', () => {
+  const spool = {id:32, filament:{name:'Wald', material:'PLA', color_hex:'497A69'}};
+  assert.equal(colourGroup(spool.filament.color_hex), 'green');
+  for (const query of ['GRÜN', 'wald', '#32', '32 grün', '#497a69']) {
+    assert.equal(matchesSpool(spool, query, 'Grün'), true, query);
+  }
+  assert.equal(matchesSpool(spool, 'blau', 'Grün'), false);
+  assert.equal(matchesSpool(spool, '#3', 'Grün'), false);
+});
+
+test('groups review items ahead of the passing tools on an eight-tool print', () => {
+  const ready = Array.from({length: 5}, () => ({status:'preflightEnough'}));
+  const shortage = {status:'preflightShort'};
+  const mismatch = {status:'preflightEnough', materialMismatch:true};
+  const missing = {status:'preflightUnassigned'};
+  const tools = [ready[0], shortage, ...ready.slice(1), mismatch, missing];
+  assert.deepEqual(groupPreflightResults(tools, true), {review:[shortage, mismatch, missing], ready});
+  assert.deepEqual(groupPreflightResults(tools, false), {review:[shortage, missing], ready:[...ready, mismatch]});
 });
