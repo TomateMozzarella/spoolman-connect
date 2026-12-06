@@ -36,6 +36,8 @@
   let descending = $state(false);
   let visible = $derived(deviceId ? rows.filter((row) => row.device === deviceId) : rows);
   let bookingRow = $derived(rows.find((row) => keyOf(row) === bookingTool));
+  const pendingSpoolID = $derived(bookingRow?.pending_spool_id || bookingRow?.spool_id);
+  const pendingSpoolName = $derived(spools.find((spool) => spool.id === pendingSpoolID)?.filament.name);
   let openUsage = $derived(bookingRow ? usageEntries(bookingRow) : []);
   let printers = $derived([...Map.groupBy(visible, (row) => row.device).values()]);
   let activeTools = $derived(printers.find((group) => group[0].device === printerChoice) ?? printers[0] ?? []);
@@ -70,6 +72,12 @@
   };
   const collator = new Intl.Collator(undefined, {numeric:true, sensitivity:'base'});
   const printDate = new Intl.DateTimeFormat(undefined, {dateStyle:'short', timeStyle:'short'});
+  const usageLength = new Intl.NumberFormat(undefined, {maximumFractionDigits:2});
+  const pendingReasons = {
+    connection_interrupted: 'pendingConnectionInterrupted',
+    timeout: 'pendingTimeout',
+    local_save: 'pendingLocalSave',
+  };
   let filterOptions = $derived(Object.keys(field).map((key) => ({
     key, options: [...new Set(spools.map(field[key]).filter(Boolean))]
       .map((value) => ({value, label: key === 'color' ? t('color_' + value) : value}))
@@ -221,6 +229,7 @@
     writeError = '';
     try {
       await inventory.save(row, spool, resolve, book, print);
+      if (resolve && bookingDialog?.open) bookingDialog.close();
       confirming = '';
       const next = !book && spool > 0 && quickDevice === row.device && pickerKey === keyOf(row) && nextFree(row.device, keyOf(row));
       if (next) await chooseFor(next, true);
@@ -358,20 +367,16 @@
             <span class="muted">{selected ? [selected.filament.vendor?.name, selected.filament.material].filter(Boolean).join(' · ') || '—' : '—'}</span>
             <span class="spool-weight">{weight(selected?.remaining_weight)}</span>
           </div>
-          <p class:available={row.connected && row.has_odometer} class="tracking">{!row.connected ? t('offline') : row.has_odometer ? t('counter') : t('noCounter')}</p>
           {#if row.tool && row.pending_mm > 0}
-            <div class="booking">
-              <p>{t('pending')} {row.pending_mm.toFixed(2)} mm · #{row.pending_spool_id || row.spool_id}</p>
-              {#if confirming === key}
-                <p>{t('reconcileHelp')}</p>
-                <button type="button" disabled={saving || loading} onclick={() => save(row, 0, true)}>{t('confirm')}</button>
-                <button type="button" onclick={() => { confirming = ''; }}>{t('cancel')}</button>
-              {:else}
-                <button type="button" onclick={() => { confirming = key; }}>{t('reconcile')}</button>
-              {/if}
+            <div class="pending-banner">
+              <div><strong>{t('pendingPaused')}</strong>
+                <span>{usageLength.format(row.pending_mm)} mm · #{row.pending_spool_id || row.spool_id}</span>
+              </div>
+              <button type="button" onclick={() => showBookings(row)}>{t('reconcile')}</button>
             </div>
-            <button class="release-button" type="button" disabled>{t('unassign')}</button>
-          {:else if row.tool}
+          {:else}
+            <p class:available={row.connected && row.has_odometer} class="tracking">{!row.connected ? t('offline') : row.has_odometer ? t('counter') : t('noCounter')}</p>
+            {#if row.tool}
             {@const openCount = Object.keys(row.open_prints ?? {}).length + Number(row.unassigned_mm > 0)}
             {#if openCount}
               <button class="open-usage-button" type="button" onclick={() => showBookings(row)}>{t('openUsage')} ({openCount})</button>
@@ -401,6 +406,7 @@
                 </div>
               {/if}
             </div>
+            {/if}
           {/if}
         </article>
       {/each}
@@ -479,18 +485,27 @@
         <p class="muted">{t(spools.length ? 'noResults' : 'emptyInventory')}</p>
       {/if}
   {/if}
-  <dialog bind:this={bookingDialog} aria-label={t('openUsage')} onpointerdown={dismissOnBackdrop}>
+  <dialog bind:this={bookingDialog} aria-label={t(bookingRow?.pending_mm > 0 ? 'pendingTitle' : 'openUsage')} onpointerdown={dismissOnBackdrop}>
     <div class="dialog-heading">
-      <div><h2>{t('openUsage')}</h2>
+      <div><h2>{t(bookingRow?.pending_mm > 0 ? 'pendingTitle' : 'openUsage')}</h2>
         {#if bookingRow}<p class="muted">{bookingRow.name || bookingRow.device} · {toolLabel(bookingRow.tool)}</p>{/if}
       </div>
-      <form method="dialog"><button type="submit">{t('close')}</button></form>
+      {#if !(bookingRow?.pending_mm > 0)}
+        <form method="dialog"><button type="submit">{t('close')}</button></form>
+      {/if}
     </div>
     {#if writeError}<p role="alert">{writeError}</p>{/if}
     {#if bookingRow?.pending_mm > 0}
-      <p>{t('pending')} {bookingRow.pending_mm.toFixed(2)} mm · #{bookingRow.pending_spool_id || bookingRow.spool_id}</p>
-      <p>{t('reconcileHelp')}</p>
-      <button type="button" disabled={saving || loading} onclick={() => save(bookingRow, 0, true)}>{t('confirm')}</button>
+      <dl class="pending-details">
+        <div><dt>{t('spool')}</dt><dd>#{pendingSpoolID}{pendingSpoolName ? ` · ${pendingSpoolName}` : ''}</dd></div>
+        <div><dt>{t('pendingLength')}</dt><dd>{usageLength.format(bookingRow.pending_mm)} mm</dd></div>
+        <div><dt>{t('pendingReason')}</dt><dd>{t(pendingReasons[bookingRow.pending_reason] ?? 'pendingUnconfirmed')}</dd></div>
+      </dl>
+      <p class="pending-help">{t('reconcileHelp')}</p>
+      <div class="pending-actions">
+        <form method="dialog"><button type="submit">{t('cancel')}</button></form>
+        <button class="primary" type="button" disabled={saving || loading || positionsError} onclick={() => save(bookingRow, 0, true)}>{t('confirm')}</button>
+      </div>
     {:else if !openUsage.length}
       <p role="status">{t('noOpenUsage')}</p>
     {:else}
@@ -662,6 +677,17 @@
   .edit-spool { display: grid; gap: .65rem; margin-block: 1rem; }
   .edit-spool label { display: grid; gap: .25rem; }
   .open-usage-button { margin-block-end: .4rem; }
+  .pending-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .55rem;
+    background: color-mix(in srgb, #d98f32 12%, transparent); border-inline-start: .2rem solid #bb7a25;
+    padding: .5rem .65rem; border-radius: .35rem; }
+  .pending-banner span { display: block; font-size: .82rem; }
+  .pending-details { grid-template-columns: 1fr; gap: .6rem;
+    padding: .75rem; border: 1px solid var(--border, #777); border-radius: .45rem; }
+  .pending-details div { display: grid; grid-template-columns: min(60%, 11rem) minmax(0, 1fr);
+    align-items: baseline; gap: .75rem; overflow-wrap: anywhere; }
+  .pending-help { margin: 1rem 0 1.25rem; max-width: 62ch;
+    color: var(--muted-foreground, inherit); line-height: 1.5; }
+  .pending-actions { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; }
   .usage-list { list-style: none; margin: 0; padding: 0; }
   .usage-list li { border-block-start: 1px solid var(--border, #777); padding: .75rem 0; }
   .usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .75rem; }

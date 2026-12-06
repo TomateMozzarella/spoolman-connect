@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3
+
+- Show paused filament deductions in a compact status row with a review dialog that identifies the spool and amount.
+- Record the reason when a new deduction cannot be confirmed so it can be reviewed in Spoolman before tracking resumes.
+
 ## 0.2.2
 
 - Show spool confirmation for printer-stored files in a styled dialog with one row per tool.

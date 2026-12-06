@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"slices"
@@ -36,16 +38,17 @@ type openUsage struct {
 }
 
 type assignment struct {
-	SpoolID      int                  `json:"spool_id"`
-	Baseline     *reading             `json:"baseline,omitempty"`
-	Pending      float64              `json:"pending_mm,omitempty"`
-	PendingSpool int                  `json:"pending_spool_id,omitempty"`
-	Unassigned   float64              `json:"unassigned_mm,omitempty"`
-	Prints       map[string]openUsage `json:"prints,omitempty"`
-	LastPrint    int64                `json:"last_print,omitempty"`
-	Assigned     int64                `json:"assigned_unix_nano,omitempty"`
-	Version      uint64               `json:"version"`
-	Revision     uint64               `json:"assignment_version"`
+	SpoolID       int                  `json:"spool_id"`
+	Baseline      *reading             `json:"baseline,omitempty"`
+	Pending       float64              `json:"pending_mm,omitempty"`
+	PendingSpool  int                  `json:"pending_spool_id,omitempty"`
+	PendingReason string               `json:"pending_reason,omitempty"`
+	Unassigned    float64              `json:"unassigned_mm,omitempty"`
+	Prints        map[string]openUsage `json:"prints,omitempty"`
+	LastPrint     int64                `json:"last_print,omitempty"`
+	Assigned      int64                `json:"assigned_unix_nano,omitempty"`
+	Version       uint64               `json:"version"`
+	Revision      uint64               `json:"assignment_version"`
 }
 
 func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
@@ -292,9 +295,27 @@ func (s *spoolman) finishBooking(ctx context.Context, key string, a assignment) 
 		target = a.SpoolID
 	}
 	if err := s.use(ctx, target, a.Pending); err != nil {
+		a.PendingReason = "unconfirmed"
+		switch {
+		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+			a.PendingReason = "connection_interrupted"
+		case errors.Is(err, context.DeadlineExceeded):
+			a.PendingReason = "timeout"
+		}
+		if saveErr := s.save(key, a); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("save booking reason: %w", saveErr))
+		}
 		return err
 	}
-	a.Pending, a.PendingSpool = 0, 0
-	a.Version++
-	return s.save(key, a)
+	resolved := a
+	resolved.Pending, resolved.PendingSpool, resolved.PendingReason = 0, 0, ""
+	resolved.Version++
+	if err := s.save(key, resolved); err != nil {
+		a.PendingReason = "local_save"
+		if saveErr := s.save(key, a); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("save booking reason: %w", saveErr))
+		}
+		return err
+	}
+	return nil
 }

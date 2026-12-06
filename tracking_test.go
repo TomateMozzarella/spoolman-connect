@@ -323,11 +323,36 @@ func TestManualBookingKeepsCurrentSpoolAndLeavesUncertainDebitForReview(t *testi
 			want := intent
 			if status == http.StatusOK {
 				want.Pending, want.PendingSpool, want.Version = 0, 0, 2
+			} else {
+				want.PendingReason = "unconfirmed"
 			}
 			if err != nil || !reflect.DeepEqual(got, want) || requests != 1 {
 				t.Fatalf("got %+v and %d requests (%v), want %+v and 1 request", got, requests, err, want)
 			}
 		})
+	}
+}
+
+func TestInterruptedBookingRecordsReasonWithoutRepeatingDebit(t *testing.T) {
+	requests := 0
+	s := &spoolman{
+		base: "http://spoolman", directory: t.TempDir(),
+		client: &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+			requests++
+			return nil, io.EOF
+		})},
+	}
+	key := assignmentKey(s, "printer", "0")
+	intent := assignment{SpoolID: 58, Pending: 19, Version: 1}
+	if err := s.save(key, intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishBooking(context.Background(), key, intent); !errors.Is(err, io.EOF) {
+		t.Fatalf("got %v, want EOF", err)
+	}
+	got, err := s.load(key)
+	if err != nil || got.Pending != 19 || got.PendingReason != "connection_interrupted" || got.Version != 1 || requests != 1 {
+		t.Fatalf("unexpected pending booking %+v, requests=%d, error=%v", got, requests, err)
 	}
 }
 

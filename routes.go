@@ -22,21 +22,22 @@ import (
 )
 
 type position struct {
-	Device       string               `json:"device"`
-	Name         string               `json:"name"`
-	Model        string               `json:"model,omitempty"`
-	Tool         string               `json:"tool"`
-	Connected    bool                 `json:"connected"`
-	GCodeTools   []int                `json:"gcode_tools,omitempty"`
-	HasOdometer  bool                 `json:"has_odometer"`
-	Printing     bool                 `json:"printing"`
-	SpoolID      int                  `json:"spool_id"`
-	Pending      float64              `json:"pending_mm"`
-	PendingSpool int                  `json:"pending_spool_id"`
-	Unassigned   float64              `json:"unassigned_mm"`
-	Prints       map[string]openUsage `json:"open_prints,omitempty"`
-	Version      uint64               `json:"version"`
-	Revision     uint64               `json:"assignment_version"`
+	Device        string               `json:"device"`
+	Name          string               `json:"name"`
+	Model         string               `json:"model,omitempty"`
+	Tool          string               `json:"tool"`
+	Connected     bool                 `json:"connected"`
+	GCodeTools    []int                `json:"gcode_tools,omitempty"`
+	HasOdometer   bool                 `json:"has_odometer"`
+	Printing      bool                 `json:"printing"`
+	SpoolID       int                  `json:"spool_id"`
+	Pending       float64              `json:"pending_mm"`
+	PendingSpool  int                  `json:"pending_spool_id"`
+	PendingReason string               `json:"pending_reason,omitempty"`
+	Unassigned    float64              `json:"unassigned_mm"`
+	Prints        map[string]openUsage `json:"open_prints,omitempty"`
+	Version       uint64               `json:"version"`
+	Revision      uint64               `json:"assignment_version"`
 }
 
 func (m *module) routes() http.Handler {
@@ -229,6 +230,7 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 				row.SpoolID, row.Pending, row.Version = a.SpoolID, a.Pending, a.Version
 				row.Revision = a.Revision
 				row.Unassigned, row.PendingSpool = a.Unassigned, a.PendingSpool
+				row.PendingReason = a.PendingReason
 				row.Prints = a.Prints
 				if row.PendingSpool == 0 && a.Pending > 0 {
 					row.PendingSpool = a.SpoolID
@@ -368,7 +370,7 @@ func (m *module) assign(w http.ResponseWriter, r *http.Request) {
 			problem(w, 409, "Die Buchung hat sich geändert. Aktualisiere die Ansicht.")
 			return
 		}
-		a.Pending, a.PendingSpool = 0, 0
+		a.Pending, a.PendingSpool, a.PendingReason = 0, 0, ""
 	} else {
 		if a.Pending > 0 {
 			problem(w, 409, "Kläre zuerst die offene Buchung.")
