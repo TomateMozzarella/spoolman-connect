@@ -1,6 +1,8 @@
 import Page from './page.js';
 import Preflight from './preflight.js';
 import PrinterCard from './printer-card.js';
+import PrintConfirmation from './print-confirmation.js';
+import { mount, unmount } from 'svelte';
 import { createInventory } from './inventory.js';
 import { printWithSpoolman } from './print.js';
 import { toast } from '@prusa/connect-ui/primitives';
@@ -23,8 +25,16 @@ export default function register(host) {
     }
   });
   host.signal.addEventListener('abort', unsubscribe, { once: true });
-  host.register.deviceFileAction('print-spoolman', (ref) =>
-    printWithSpoolman(host, inventory, parsePrinterFileRef(ref), (message) => window.confirm(message)));
+  let startingPrint = false;
+  host.register.deviceFileAction('print-spoolman', async (ref) => {
+    if (startingPrint || host.signal.aborted) return;
+    startingPrint = true;
+    try {
+      await printWithSpoolman(host, inventory, parsePrinterFileRef(ref), (details) => showPrintConfirmation(host, details));
+    } finally {
+      startingPrint = false;
+    }
+  });
   host.register.printSection('filament-preflight', (anchor, props) => Preflight(anchor, {
     host, inventory, get fileRef() { return props.fileRef; },
   }));
@@ -36,4 +46,22 @@ export default function register(host) {
     host, inventory,
     get deviceId() { return props.deviceId; },
   }));
+}
+
+async function showPrintConfirmation(host, details) {
+  if (host.signal.aborted) return false;
+  const previous = document.activeElement;
+  let finish;
+  const decision = new Promise((resolve) => { finish = resolve; });
+  const abort = () => finish(false);
+  host.signal.addEventListener('abort', abort, { once:true });
+  let component;
+  try {
+    component = mount(PrintConfirmation, { target:document.body, props:{ host, details, finish } });
+    return await decision;
+  } finally {
+    host.signal.removeEventListener('abort', abort);
+    if (component) await unmount(component);
+    if (previous?.isConnected && document.activeElement === document.body) previous.focus();
+  }
 }

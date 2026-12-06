@@ -23,12 +23,17 @@ for (const [spool, enabled, accept, prompt, starts, secondTool] of [
       if (secondTool) rows.push({ device: 'a', tool: '1', ...secondTool });
       return rows;
     } };
-    let message = '';
-    await printWithSpoolman(host, inventory, { deviceId: 'a', path: 'usb/example.bgcode' }, (text) => {
-      message = text;
+    let details;
+    await printWithSpoolman(host, inventory, { deviceId: 'a', path: 'usb/example.bgcode' }, async (value) => {
+      details = value;
+      assert.equal(requests.length, 0);
       return accept;
     });
-    assert.equal(message, prompt ? `example.bgcode\n\nprinterFileCheckLimit\n\n${prompt}` : '');
+    assert.deepEqual(details, prompt ? {
+      filename: 'example.bgcode',
+      tools: [{ device: 'a', tool: '0', spool_id: spool },
+        ...(secondTool ? [{ device: 'a', tool: '1', ...secondTool }] : [])],
+    } : undefined);
     assert.equal(requests.length, starts);
     if (starts) assert.deepEqual(requests[0], { path: { device_id: 'a' }, body: { path: 'usb/example.bgcode' } });
   });

@@ -105,6 +105,8 @@
   "partiallyReleased": "Some assignments could not be removed. The view has been refreshed.",
   "printer": "Printer",
   "preflightTitle": "Filament check",
+  "confirmPrinterFileTitle": "Confirm spool assignments",
+  "confirmPrinterFileStart": "Start print",
   "preflightMaterialMismatch": "Material mismatch (file → spool)",
   "preflightSuggestions": "Matching spools in Spoolman",
   "preflightSpoolFor": "Spool for",

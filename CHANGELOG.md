@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Show spool confirmation for printer-stored files in a styled dialog with one row per tool.
+
 ## 0.2.1
 
 - Show tools that need review first and fold away passing checks in larger tool lists.

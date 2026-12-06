@@ -105,6 +105,8 @@
   "partiallyReleased": "Einige Zuordnungen konnten nicht gelöst werden. Die Ansicht wurde aktualisiert.",
   "printer": "Drucker",
   "preflightTitle": "Filamentprüfung",
+  "confirmPrinterFileTitle": "Rollenzuordnung bestätigen",
+  "confirmPrinterFileStart": "Druck starten",
   "preflightMaterialMismatch": "Material weicht ab (Datei → Rolle)",
   "preflightSuggestions": "Passende Rollen laut Spoolman",
   "preflightSpoolFor": "Rolle für",
