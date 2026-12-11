@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"math"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,8 @@ type reading struct {
 	Job   *printReading `json:"job,omitempty"`
 }
 
+var errBookingQueued = errors.New("waiting for Spoolman connection")
+
 type printReading struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -35,20 +38,28 @@ type printReading struct {
 type openUsage struct {
 	Name string  `json:"name"`
 	MM   float64 `json:"mm"`
+	Job  string  `json:"job,omitempty"`
 }
 
 type assignment struct {
-	SpoolID       int                  `json:"spool_id"`
-	Baseline      *reading             `json:"baseline,omitempty"`
-	Pending       float64              `json:"pending_mm,omitempty"`
-	PendingSpool  int                  `json:"pending_spool_id,omitempty"`
-	PendingReason string               `json:"pending_reason,omitempty"`
-	Unassigned    float64              `json:"unassigned_mm,omitempty"`
-	Prints        map[string]openUsage `json:"prints,omitempty"`
-	LastPrint     int64                `json:"last_print,omitempty"`
-	Assigned      int64                `json:"assigned_unix_nano,omitempty"`
-	Version       uint64               `json:"version"`
-	Revision      uint64               `json:"assignment_version"`
+	SpoolID         int                  `json:"spool_id"`
+	Baseline        *reading             `json:"baseline,omitempty"`
+	Pending         float64              `json:"pending_mm,omitempty"`
+	PendingSpool    int                  `json:"pending_spool_id,omitempty"`
+	PendingReason   string               `json:"pending_reason,omitempty"`
+	PendingPrint    openUsage            `json:"pending_print,omitzero"`
+	Attempt         *debitAttempt        `json:"attempt,omitempty"`
+	DialFailures    int                  `json:"dial_failures,omitempty"`
+	NextAttempt     time.Time            `json:"next_attempt,omitzero"`
+	UsageDays       map[string]usageDay  `json:"usage_days,omitempty"`
+	StatsGeneration int64                `json:"stats_generation,omitempty"`
+	History         []bookedUsage        `json:"history,omitempty"`
+	Unassigned      float64              `json:"unassigned_mm,omitempty"`
+	Prints          map[string]openUsage `json:"prints,omitempty"`
+	LastPrint       int64                `json:"last_print,omitempty"`
+	Assigned        int64                `json:"assigned_unix_nano,omitempty"`
+	Version         uint64               `json:"version"`
+	Revision        uint64               `json:"assignment_version"`
 }
 
 func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
@@ -165,18 +176,17 @@ func (m *module) sample(ctx context.Context, s *spoolman) {
 	started := time.Now().UnixNano()
 	devices, err := m.devices(ctx, "")
 	if err != nil {
-		log.Print(err)
+		logFailure("device_list_failed", err, "source=tracking")
 		return
 	}
 	for _, d := range devices {
-		if !d.Connected {
-			continue
-		}
 		for _, tool := range positions(d) {
-			if r := jobReading(d, tool); r != nil {
-				if err := m.track(ctx, s, d.ID, string(tool.ID), r, started); err != nil {
-					log.Printf("Spoolman event=tracking_failed device=%q tool=%q error=%q", d.ID, tool.ID, err)
-				}
+			var r *reading
+			if d.Connected {
+				r = jobReading(d, tool)
+			}
+			if err := m.track(ctx, s, d.ID, string(tool.ID), r, started); err != nil && !errors.Is(err, errBookingQueued) {
+				logFailure("tracking_failed", err, "device=%q tool=%q assignment=%q", d.ID, tool.ID, assignmentKey(s, d.ID, string(tool.ID)))
 			}
 		}
 	}
@@ -194,7 +204,10 @@ func advance(a assignment, r *reading) (assignment, bool) {
 			r.Job.Started = previous.Job.Started
 			printKey = strconv.FormatInt(r.Job.Started, 10)
 		} else if r.Job.Active {
-			a.LastPrint = max(time.Now().UnixNano(), a.LastPrint+1)
+			if r.Job.Started == 0 {
+				r.Job.Started = time.Now().UnixNano()
+			}
+			a.LastPrint = max(r.Job.Started, a.LastPrint+1)
 			r.Job.Started = a.LastPrint
 		}
 	}
@@ -235,11 +248,18 @@ func advance(a assignment, r *reading) (assignment, bool) {
 				entry.Name = previous.Job.Name
 			}
 			entry.MM += r.MM - previous.MM
+			entry.Job = r.Job.ID + "/" + printKey
 			a.Prints[printKey] = entry
 		}
 		return a, true
 	}
 	a.Pending = r.MM - previous.MM
+	if printKey != "" {
+		a.PendingPrint = openUsage{Job: r.Job.ID + "/" + printKey, Name: r.Job.Name}
+		if a.PendingPrint.Name == "" {
+			a.PendingPrint.Name = previous.Job.Name
+		}
+	}
 	return a, true
 }
 
@@ -261,6 +281,15 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 	if err != nil || a.Assigned > started {
 		return err
 	}
+	if a.Pending > 0 {
+		return s.recoverBooking(ctx, key, a, device, tool)
+	}
+	if r == nil {
+		return nil
+	}
+	if r.Job != nil && r.Job.Active {
+		r.Job.Started = started
+	}
 	next, changed := advance(a, r)
 	if !changed {
 		return nil
@@ -272,45 +301,72 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 		return err
 	}
 	if next.SpoolID != a.SpoolID {
-		log.Printf("Spoolman event=tag_changed device=%q tool=%q old_spool=%d unassigned_mm=%.2f",
-			device, tool, a.SpoolID, next.Unassigned-a.Unassigned)
-	} else if next.SpoolID == 0 && a.Baseline != nil && a.Baseline.Epoch == r.Epoch &&
+		log.Printf("Spoolman event=tag_changed device=%q tool=%q old_spool=%d unassigned=%q",
+			device, tool, a.SpoolID, s.usageLabel(0, next.Unassigned-a.Unassigned))
+	} else if !s.quietUnassigned && next.SpoolID == 0 && a.Baseline != nil && a.Baseline.Epoch == r.Epoch &&
 		a.Baseline.Tag == r.Tag && r.MM > a.Baseline.MM {
-		log.Printf("Spoolman event=unassigned_usage device=%q tool=%q mm=%.2f", device, tool, r.MM-a.Baseline.MM)
+		log.Printf("Spoolman event=unassigned_usage device=%q tool=%q usage=%q", device, tool, s.usageLabel(0, r.MM-a.Baseline.MM))
 	}
 	if next.Pending == 0 {
 		return nil
 	}
 	if err := s.finishBooking(ctx, key, next); err != nil {
-		return fmt.Errorf("booking pending spool=%d mm=%.2f: %w", next.SpoolID, next.Pending, err)
+		return fmt.Errorf("booking pending spool=%d usage=%q: %w", next.debitSpool(), s.usageLabel(next.debitSpool(), next.Pending), err)
 	}
-	log.Printf("Spoolman event=automatic_booking device=%q tool=%q spool=%d mm=%.2f", device, tool, next.SpoolID, next.Pending)
+	if !s.quietBookings {
+		log.Printf("Spoolman event=automatic_booking device=%q tool=%q spool=%d usage=%q", device, tool,
+			next.debitSpool(), s.usageLabel(next.debitSpool(), next.Pending))
+	}
 	return nil
 }
 
 // The caller holds the write lock and has already persisted the debit intent.
 func (s *spoolman) finishBooking(ctx context.Context, key string, a assignment) error {
-	target := a.PendingSpool
-	if target == 0 {
-		target = a.SpoolID
+	target := a.debitSpool()
+	if s.checkBookingHints {
+		roll, err := s.debitRoll(ctx, target)
+		if err != nil {
+			logFailure("booking_reference_unavailable", err, "assignment=%q spool=%d", key, target)
+		}
+		a.Attempt = &debitAttempt{At: time.Now(), LastUsed: roll.LastUsed}
+		if err := s.save(key, a); err != nil {
+			return err
+		}
 	}
+	return s.sendBooking(ctx, key, a)
+}
+
+func (s *spoolman) sendBooking(ctx context.Context, key string, a assignment) error {
+	target := a.debitSpool()
 	if err := s.use(ctx, target, a.Pending); err != nil {
 		a.PendingReason = "unconfirmed"
+		nextAttempt := ""
+		var connectionError *net.OpError
 		switch {
+		case errors.As(err, &connectionError) && connectionError.Op == "dial":
+			a.PendingReason = "offline"
+			a.DialFailures = min(a.DialFailures+1, 5)
+			a.NextAttempt = time.Now().Add(min(10*time.Second<<uint(a.DialFailures-1), 2*time.Minute))
+			nextAttempt = a.NextAttempt.Format(time.RFC3339)
 		case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 			a.PendingReason = "connection_interrupted"
 		case errors.Is(err, context.DeadlineExceeded):
 			a.PendingReason = "timeout"
 		}
+		logFailure("booking_send_failed", err, "assignment=%q spool=%d usage=%q job=%q outcome=%s next_attempt=%q",
+			key, target, s.usageLabel(target, a.Pending), a.PendingPrint.Job, a.PendingReason, nextAttempt)
 		if saveErr := s.save(key, a); saveErr != nil {
 			return errors.Join(err, fmt.Errorf("save booking reason: %w", saveErr))
 		}
+		if a.PendingReason == "offline" {
+			return errBookingQueued
+		}
 		return err
 	}
-	resolved := a
-	resolved.Pending, resolved.PendingSpool, resolved.PendingReason = 0, 0, ""
-	resolved.Version++
+	resolved := s.completeBooking(a, "confirmed")
 	if err := s.save(key, resolved); err != nil {
+		logFailure("booking_confirmed_save_failed", err, "assignment=%q spool=%d usage=%q job=%q",
+			key, target, s.usageLabel(target, a.Pending), a.PendingPrint.Job)
 		a.PendingReason = "local_save"
 		if saveErr := s.save(key, a); saveErr != nil {
 			return errors.Join(err, fmt.Errorf("save booking reason: %w", saveErr))

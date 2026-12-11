@@ -2,10 +2,144 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.2.3",
+    "version": "0.3.0",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
+    "/data-backup": {
+      "get": {
+        "operationId": "export-spoolman-backup",
+        "summary": "Export Spoolman Connect data",
+        "description": "Requires configure_resource on the sink kind. Returns gzip-compressed JSON encoded as base64.",
+        "responses": {
+          "200": {
+            "description": "Portable backup as lossless JSON text.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data-backup/preview": {
+      "post": {
+        "operationId": "preview-spoolman-backup",
+        "summary": "Preview a Spoolman Connect restore",
+        "description": "Requires configure_resource on the sink kind. Validates the gzip-compressed, base64-encoded backup and returns a restore token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restore preview or result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/data-backup/restore": {
+      "post": {
+        "operationId": "restore-spoolman-backup",
+        "summary": "Restore Spoolman Connect data",
+        "description": "Requires configure_resource on the sink kind and a current restore preview token.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "data",
+                  "token"
+                ],
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  },
+                  "token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restore preview or result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/preferences": {
+      "get": {
+        "operationId": "get-spoolman-preferences",
+        "summary": "Read Spoolman Connect preferences",
+        "description": "Requires configure_resource on the sink kind. The Spoolman endpoint is managed by the host.",
+        "responses": {"200": {"description": "The settings and their version.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      },
+      "put": {
+        "operationId": "put-spoolman-preferences",
+        "summary": "Save Spoolman Connect preferences",
+        "description": "Requires configure_resource on the sink kind and the current settings version.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["version", "values"], "properties": {"version": {"type": "string"}, "values": {"type": "object"}}}}}},
+        "responses": {"200": {"description": "The saved settings.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
+    "/usage-statistics": {
+      "get": {
+        "operationId": "spoolman-usage-statistics",
+        "summary": "Read daily filament consumption for visible printer tools",
+        "description": "Aggregates recent bookings for printers the caller may see.",
+        "responses": {"200": {"description": "Consumption totals keyed by UTC date.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      },
+      "delete": {
+        "operationId": "reset-spoolman-usage-statistics",
+        "summary": "Reset the filament consumption statistics",
+        "description": "Requires configure_resource on the sink kind. Does not change assignments, debits or their history.",
+        "responses": {"200": {"description": "The statistic was reset.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+      }
+    },
     "/inventory-policy": {
       "get": {
         "operationId": "spoolman-inventory-policy",
@@ -36,7 +170,7 @@
         "operationId": "spoolman-print-policy",
         "summary": "Read the print confirmation preference",
         "description": "Returns the confirmation preference for printer files and the advisory preferences for the storage print dialog.",
-        "responses": {"200": {"description": "The current print preferences.", "content": {"application/json": {"schema": {"type":"object","properties":{"confirm":{"type":"boolean"},"material_warning":{"type":"boolean"},"spool_suggestions":{"type":"boolean"}}}}}}}
+        "responses": {"200": {"description": "The current print preferences and consumption display unit.", "content": {"application/json": {"schema": {"type":"object","properties":{"confirm":{"type":"boolean"},"material_warning":{"type":"boolean"},"spool_suggestions":{"type":"boolean"},"usage_unit":{"type":"string","enum":["g","mm"]},"statistics_mode":{"type":"string","enum":["hidden","paused"]}}}}}}}
       }
     },
     "/spools": {
@@ -51,7 +185,7 @@
       "get": {
         "operationId": "list-spoolman-positions",
         "summary": "List printer positions",
-        "description": "Shows spool assignments, unassigned usage, and unresolved bookings for visible tools.",
+        "description": "Shows spool assignments, unassigned usage, unresolved bookings, and recent booking history for visible tools.",
         "responses": {"200": {"$ref": "#/components/responses/Rows"}}
       },
       "post": {
@@ -68,6 +202,7 @@
               "tool": {"type": "string"},
               "spool_id": {"type": "integer", "minimum": 0},
               "resolve": {"type": "boolean"},
+              "retry": {"type": "boolean", "description": "Set with resolve only after verifying that the unresolved debit is missing from Spoolman."},
               "book": {"type": "boolean"},
               "print": {"type": "string"},
               "source": {"type": "string", "enum": ["preflight"]},

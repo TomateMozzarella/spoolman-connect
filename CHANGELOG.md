@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0
+
+- Keep the Spoolman URL in the host settings and group other options in a full-size dialog opened from the extension header.
+- Add searchable booking history and separate remembered page sizes for history and inventory. Refresh inventory, history and statistics from the header.
+- Export and restore extension data with a preview, and keep scheduled backups with a configurable interval, destination and retention count.
+
+- Group extension settings and pair log viewing with the log download.
+- Add statistics visibility, collection, retention and reset controls, and a percentage view for material and color charts.
+- Use in-app confirmation dialogs for spool changes, archiving and bulk unassignment.
+
+- Resume deductions automatically after a connection could not be established, without replaying a deduction with an unknown outcome by default.
+- Add a Statistics tab and a dashboard card for recorded filament usage.
+
+- Show measured consumption in grams where the spool's filament properties are known, with a millimetre option for the interface and new log entries.
+- Let operators suppress routine booking and unassigned-use log messages separately and export the extension log as text.
+
+- Add a sortable Last used column and show the material in the spool picker.
+- Group bookings by print in a sortable, paginated history tab with configurable retention.
+- Let operators retry a missing debit from its review dialog after checking Spoolman.
+- Optionally check for a newer last-used timestamp and show it as a hint in the deduction review.
+
 ## 0.2.3
 
 - Show paused filament deductions in a compact status row with a review dialog that identifies the spool and amount.

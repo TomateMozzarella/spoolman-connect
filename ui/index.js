@@ -2,6 +2,7 @@ import Page from './page.js';
 import Preflight from './preflight.js';
 import PrinterCard from './printer-card.js';
 import PrintConfirmation from './print-confirmation.js';
+import UsageStatistics from './usage-statistics.js';
 import { mount, unmount } from 'svelte';
 import { createInventory } from './inventory.js';
 import { printWithSpoolman } from './print.js';
@@ -39,6 +40,8 @@ export default function register(host) {
     host, inventory, get fileRef() { return props.fileRef; },
   }));
   host.register.page('spools', (anchor) => Page(anchor, { host, inventory }));
+  host.register.card('filament-usage', (anchor) => UsageStatistics(anchor, {host, inventory, variant: 'compact'}));
+  host.register.card('filament-trend', (anchor) => UsageStatistics(anchor, {host, inventory, variant: 'trend'}));
   host.register.deviceCard('loaded-spools', (anchor, props) => PrinterCard(anchor, {
     host, inventory, get deviceId() { return props.deviceId; },
   }));

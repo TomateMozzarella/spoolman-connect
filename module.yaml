@@ -2,7 +2,7 @@ name: spoolman-connect
 title: Spoolman Connect
 summary: See what's loaded on printer tools, MMU slots, and INDX positions, check filament before printing, and manage Spoolman stock and usage from Prusa Connect Local.
 kind: sink
-version: 0.2.3
+version: 0.3.0
 license: MIT
 contract_major: 1
 needs:
@@ -27,22 +27,10 @@ checks:
   - operate
   - configure_resource
 options:
-  - key: preflight_material_warning
-    type: bool
-    default: "true"
-    summary: Warn when the assigned spool material differs from the sliced file.
-  - key: preflight_spool_suggestions
-    type: bool
-    default: "true"
-    summary: Suggest matching spools with enough recorded filament in the print dialog.
-  - key: confirm_spool_before_print
-    type: bool
-    default: "true"
-    summary: Confirm the assigned reels before starting a job with the Print with Spoolman file action.
   - key: spoolman_url
     type: string
     default: ""
-    summary: Spoolman address and port, for example spoolman:7912 or https://spoolman.example.net.
+    summary: "ⓘ  Example URL: http://spoolman:7912 · Other options: Spoolman Connect → Settings in the sidebar."
 egress:
   - option: spoolman_url
     ports: [80, 443, 7912, 8000]
@@ -52,6 +40,19 @@ ui:
   entry: ui/index.js
   library: ">=0.1.0 <1.0.0"
   contributes:
+    cards:
+      - id: filament-usage
+        title: Filament usage
+        description: Filament consumption over the last seven days.
+        icon: chart-line
+        size: {w: 4, h: 3}
+        least: {w: 3, h: 3}
+      - id: filament-trend
+        title: Filament trend
+        description: Daily trend, total consumption and most used material for the last 30 days.
+        icon: chart-line
+        size: {w: 7, h: 5}
+        least: {w: 4, h: 4}
     pages:
       - path: spools
         title: Spoolman Connect

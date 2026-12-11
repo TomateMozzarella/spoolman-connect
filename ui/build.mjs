@@ -5,7 +5,7 @@ const dir = new URL('./dist/ui/', import.meta.url);
 await mkdir(dir, { recursive: true });
 await cp(new URL('../module.yaml', import.meta.url), new URL('../module.yaml', dir));
 await rm(new URL('PRUSA-CONNECT-LICENSE', dir), { force: true });
-for (const [source, output] of [['Page.svelte', 'page.js'], ['Preflight.svelte', 'preflight.js'], ['PrinterCard.svelte', 'printer-card.js'], ['PrintConfirmation.svelte', 'print-confirmation.js']]) {
+for (const [source, output] of [['Page.svelte', 'page.js'], ['Preflight.svelte', 'preflight.js'], ['PrinterCard.svelte', 'printer-card.js'], ['PrintConfirmation.svelte', 'print-confirmation.js'], ['UsageStatistics.svelte', 'usage-statistics.js'], ['LogSettings.svelte', 'log-settings.js'], ['Preferences.svelte', 'preferences.js'], ['ConfirmAction.svelte', 'confirm-action.js']]) {
   const component = new URL(`./${source}`, import.meta.url);
   const { js, warnings } = compile(await readFile(component, 'utf8'), {
     filename: source, css: 'injected', generate: 'client',

@@ -88,6 +88,55 @@ func TestFeederReportsSlotsInsteadOfParent(t *testing.T) {
 	}
 }
 
+func TestPendingDebitPreservesLaterContinuousExtrusion(t *testing.T) {
+	var sent []float64
+	client := &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		var payload struct {
+			Length float64 `json:"use_length"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			return nil, err
+		}
+		sent = append(sent, payload.Length)
+		if len(sent) == 2 {
+			return nil, io.EOF
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})}
+	s := &spoolman{base: "http://spoolman", directory: t.TempDir(), client: client}
+	m := &module{}
+	m.spool.Store(s)
+	key := assignmentKey(s, "printer", "0")
+	if err := s.save(key, assignment{SpoolID: 8, Baseline: &reading{MM: 100, Epoch: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	track := func(mm float64) error {
+		return m.track(context.Background(), s, "printer", "0", &reading{MM: mm, Epoch: 1}, time.Now().UnixNano())
+	}
+	if err := track(120); err != nil {
+		t.Fatal(err)
+	}
+	if err := track(140); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected a pending debit, got %v", err)
+	}
+	if err := track(170); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := s.load(key)
+	if err != nil || pending.Pending != 20 || pending.Baseline.MM != 140 || len(sent) != 2 {
+		t.Fatalf("unexpected paused state: %+v, requests %v, error %v", pending, sent, err)
+	}
+	if err := s.save(key, s.completeBooking(pending, "reviewed")); err != nil {
+		t.Fatal(err)
+	}
+	if err := track(170); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sent, []float64{20, 20, 30}) {
+		t.Fatalf("expected only the new extrusion after review, got %v", sent)
+	}
+}
+
 func TestGCodeToolsRespectsFeederAndExplicitMapping(t *testing.T) {
 	tree := connectorapi.ReadTools(map[string]json.RawMessage{
 		connectorapi.ToolPath("0", connectorapi.FeederSlotCount): json.RawMessage("2"),
@@ -273,11 +322,12 @@ func TestPreflightPreferencesCanBeDisabledIndependently(t *testing.T) {
 		cfg  settings
 		want printPreferences
 	}{
-		{settings{}, printPreferences{Confirm: true, MaterialWarning: true, SpoolSuggestions: true}},
-		{settings{MaterialWarning: &off}, printPreferences{Confirm: true, SpoolSuggestions: true}},
-		{settings{SpoolSuggestions: &off}, printPreferences{Confirm: true, MaterialWarning: true}},
-		{settings{MaterialWarning: &off, SpoolSuggestions: &off}, printPreferences{Confirm: true}},
-		{settings{Confirm: &off}, printPreferences{MaterialWarning: true, SpoolSuggestions: true}},
+		{settings{}, printPreferences{Confirm: true, MaterialWarning: true, SpoolSuggestions: true, UsageUnit: "g"}},
+		{settings{MaterialWarning: &off}, printPreferences{Confirm: true, SpoolSuggestions: true, UsageUnit: "g"}},
+		{settings{SpoolSuggestions: &off}, printPreferences{Confirm: true, MaterialWarning: true, UsageUnit: "g"}},
+		{settings{MaterialWarning: &off, SpoolSuggestions: &off}, printPreferences{Confirm: true, UsageUnit: "g"}},
+		{settings{Confirm: &off}, printPreferences{MaterialWarning: true, SpoolSuggestions: true, UsageUnit: "g"}},
+		{settings{UsageUnit: " MM "}, printPreferences{Confirm: true, MaterialWarning: true, SpoolSuggestions: true, UsageUnit: "mm"}},
 	} {
 		if err := m.configure(context.Background(), tc.cfg, grants); err != nil {
 			t.Fatal(err)
@@ -323,6 +373,19 @@ func TestManualBookingKeepsCurrentSpoolAndLeavesUncertainDebitForReview(t *testi
 			want := intent
 			if status == http.StatusOK {
 				want.Pending, want.PendingSpool, want.Version = 0, 0, 2
+				if len(got.History) != 1 || got.History[0].SpoolID != 17 || got.History[0].MM != 75 ||
+					got.History[0].State != "confirmed" || got.History[0].At.IsZero() {
+					t.Fatalf("unexpected history: %+v", got.History)
+				}
+				got.History = nil
+				var measured float64
+				for _, day := range got.UsageDays {
+					measured += day.Total.MM
+				}
+				if measured != 75 {
+					t.Fatalf("unexpected daily totals: %+v", got.UsageDays)
+				}
+				got.UsageDays = nil
 			} else {
 				want.PendingReason = "unconfirmed"
 			}

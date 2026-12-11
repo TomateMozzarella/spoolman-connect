@@ -1,6 +1,7 @@
 export function createInventory(host) {
-  let snapshot = { rows: [], spools: [], loading: true, connection: '', positionsError: false, upstream: false };
+  let snapshot = { rows: [], spools: [], loading: true, connection: '', positionsError: false, upstream: false, usageUnit: 'g', statisticsMode: '' };
   let pending;
+  let statisticsPending;
   const listeners = new Set();
 
   function publish(change) {
@@ -13,6 +14,7 @@ export function createInventory(host) {
       id: spoolId ? 'edit-spoolman-spool' : body ? 'change-spoolman-position' : {
         spools: 'list-spoolman-spools', positions: 'list-spoolman-positions', 'print-policy': 'spoolman-print-policy',
         'inventory-policy': 'spoolman-inventory-policy',
+        'usage-statistics': 'spoolman-usage-statistics',
       }[resource],
       method: spoolId ? 'PATCH' : body ? 'POST' : 'GET',
       path: `/api/v1/modules/${host.namespace}/${resource}${spoolId ? `/${spoolId}` : ''}`,
@@ -41,7 +43,7 @@ export function createInventory(host) {
     if (host.signal.aborted) return Promise.resolve();
     publish({loading: true});
     const retry = snapshot.connection !== 'ready';
-    pending = Promise.allSettled([read('positions', retry), read('spools', retry)]).then(([fleet, inventory]) => {
+    pending = Promise.allSettled([read('positions', retry), read('spools', retry), read('print-policy', false)]).then(([fleet, inventory, policy]) => {
       if (host.signal.aborted) return;
       const code = inventory.reason?.code;
       const connection = inventory.status === 'fulfilled' ? 'ready' :
@@ -54,15 +56,17 @@ export function createInventory(host) {
         spools: connection === 'ready' ? inventory.value : connection === 'unavailable' ? snapshot.spools : [],
         connection,
         upstream: code === 'spoolman-connect/UPSTREAM',
+        usageUnit: policy.status === 'fulfilled' ? (policy.value?.usage_unit === 'mm' ? 'mm' : 'g') : snapshot.usageUnit,
+        statisticsMode: policy.status === 'fulfilled' ? (policy.value?.statistics_mode || '') : snapshot.statisticsMode,
       });
     }).finally(() => { pending = undefined; });
     return pending;
   }
 
-  async function save(row, spool, resolve, book = false, print = '', source) {
+  async function save(row, spool, resolve, book = false, print = '', source, retry = false) {
     try {
       await call('positions', { device: row.device, tool: row.tool, spool_id: spool, resolve, book, print,
-        version: row.version, assignment_version: row.assignment_version, source });
+        version: row.version, assignment_version: row.assignment_version, source, retry });
     } finally {
       if (pending) await pending;
       await refresh();
@@ -90,11 +94,73 @@ export function createInventory(host) {
     return failures;
   }
 
+  async function moduleResource() {
+    const resources = await host.client.listResources({query: {kind: 'sink'}}, host.signal);
+    const instances = resources.items.filter((item) => item.namespace === host.namespace);
+    if (instances.length !== 1) throw new Error('Expected one installed instance for this extension');
+    return instances[0];
+  }
+
+  async function preferences(change) {
+    const operation = {id: change ? 'put-spoolman-preferences' : 'get-spoolman-preferences',
+      method: change ? 'PUT' : 'GET', path: `/api/v1/modules/${host.namespace}/preferences`,
+      response:'json', anonymous:false};
+    if (change) operation.body = 'application/json';
+    const result = await host.client.transport.call(operation, change ? {body:change} : {}, host.signal);
+    if (change) {
+      if (pending) await pending;
+      await refresh();
+    }
+    return result;
+  }
+
+  async function moduleLog() {
+    const {kind, name} = await moduleResource();
+    const log = await host.client.getResourceLog({path: {kind, name}}, host.signal);
+    return log.lines.map(({at, text}) => `${at} ${text}`).join('\n');
+  }
+
+  function resetStatistics() {
+    return host.client.transport.call({
+      id:'reset-spoolman-usage-statistics', method:'DELETE', path:`/api/v1/modules/${host.namespace}/usage-statistics`,
+      response:'json', anonymous:false,
+    }, {}, host.signal).then(async () => {
+      await statisticsPending;
+      return refreshStatistics();
+    });
+  }
+
+  function refreshStatistics() {
+    statisticsPending ??= call('usage-statistics').then(
+      (statistics) => publish({statistics, statisticsFailed: false}),
+      () => publish({statisticsFailed: true}),
+    ).finally(() => { statisticsPending = undefined; });
+    return statisticsPending;
+  }
+
+  function refreshDashboard() {
+    return Promise.all([refresh(), refreshStatistics()]);
+  }
+
+  async function backup(action, body) {
+    const operation = {id: `${action}-spoolman-backup`,
+      method: body ? 'POST' : 'GET',
+      path: `/api/v1/modules/${host.namespace}/data-backup${body ? '/' + action : ''}`,
+      response:'json', anonymous:false};
+    if (body) operation.body = 'application/json';
+    const result = await host.client.transport.call(operation, body ? {body} : {}, host.signal);
+    if (action === 'restore') {
+      await Promise.all([pending, statisticsPending]);
+      await refreshDashboard();
+    }
+    return result;
+  }
+
   void refresh();
   const timer = setInterval(refresh, 30000);
   host.signal.addEventListener('abort', () => clearInterval(timer), {once:true});
   return {
-    refresh, save, call, clearAssignments, editSpool,
+    refresh, refreshDashboard, refreshStatistics, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);

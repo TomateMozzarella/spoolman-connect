@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import ConfirmAction from './confirm-action.js';
   import { parseFileRef, printDialogContext } from '@prusa/connect-ui/slots';
   import { checkFilament, colourGroup, filamentNeeds, groupPreflightResults, hexColour, matchesSpool, suggestSpools, toolLabel } from './filament.js';
 
@@ -13,6 +14,7 @@
   let policy = $state({material_warning: false, spool_suggestions: false});
   let editor = $state(null);
   let selectedSpool = $state(0);
+  let confirmation = $state();
   let search = $state('');
   let saving = $state(false);
   let error = $state('');
@@ -42,11 +44,14 @@
 
   async function assignSpool(position) {
     if (saving || !snapshot.spools.some((spool) => spool.id === selectedSpool) || selectedSpool === position.spool_id) return;
-    if (position.printing && position.spool_id && !window.confirm(t('confirmSpoolChange'))) return;
+    const spool = selectedSpool;
+    const activeEditor = editor;
+    if (position.printing && position.spool_id &&
+        (!await confirmation.ask(t('confirmSpoolChange')) || editor !== activeEditor || selectedSpool !== spool)) return;
     saving = true;
     error = '';
     try {
-      await inventory.save(position, selectedSpool, false, false, '', 'preflight');
+      await inventory.save(position, spool, false, false, '', 'preflight');
       editor = null;
     } catch (failure) {
       const code = failure.code?.split('/').at(-1);
@@ -72,6 +77,8 @@
     return () => { current = false; };
   });
 </script>
+
+<ConfirmAction {host} bind:this={confirmation} />
 
 <section class="preflight" aria-label={t('preflightTitle')}>
   <h3>{t('preflightTitle')}</h3>

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -23,7 +25,7 @@ import (
 )
 
 const name = "spoolman-connect"
-const version = "0.2.3"
+const version = "0.3.0"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -35,11 +37,16 @@ func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (stdio) Close() error                { return os.Stdin.Close() }
 
 type module struct {
-	fleet       *deviceapi.Client
-	access      *accessapi.Client
-	spool       atomic.Pointer[spoolman]
-	printPolicy atomic.Pointer[printPreferences]
-	writes      sync.Mutex
+	fleet             *deviceapi.Client
+	access            *accessapi.Client
+	spool             atomic.Pointer[spoolman]
+	printPolicy       atomic.Pointer[printPreferences]
+	dataDirectory     string
+	activeData        string
+	configured        settings
+	preferenceVersion string
+	writes            sync.Mutex
+	backupWake        chan struct{}
 }
 
 func main() {
@@ -64,7 +71,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	m := &module{fleet: deviceapi.NewClient(conn), access: accessapi.NewClient(conn)}
+	m := &module{fleet: deviceapi.NewClient(conn), access: accessapi.NewClient(conn), backupWake: make(chan struct{}, 1)}
 	methods[wirerpc.MethodInfo] = func(context.Context, wirerpc.Call) (any, error) {
 		return routesapi.Describe(wirerpc.Info{Name: name, Version: version, Contract: wirerpc.Contract,
 			Serves: []wirerpc.Method{wirerpc.MethodConfigure}}, openAPI)
@@ -73,45 +80,102 @@ func run() error {
 	methods[wirerpc.MethodShutdown] = func(context.Context, wirerpc.Call) (any, error) { return nil, nil }
 	methods[routesapi.MethodServe] = routesapi.Serve(m.routes())
 	go m.follow(ctx)
+	go m.followBackups(ctx)
 	return conn.Serve(ctx)
 }
 
 type settings struct {
-	URL              string `json:"spoolman_url"`
-	Confirm          *bool  `json:"confirm_spool_before_print"`
-	MaterialWarning  *bool  `json:"preflight_material_warning"`
-	SpoolSuggestions *bool  `json:"preflight_spool_suggestions"`
+	BackupEnabled     bool   `json:"backup_enabled"`
+	BackupHours       int    `json:"backup_hours"`
+	BackupKeep        int    `json:"backup_keep"`
+	BackupFolder      string `json:"backup_folder"`
+	URL               string `json:"spoolman_url,omitempty"`
+	HistoryRetention  string `json:"history_retention"`
+	StatsRetention    string `json:"statistics_retention"`
+	StatsMode         string `json:"statistics_mode"`
+	UsageUnit         string `json:"usage_unit"`
+	LogBookings       *bool  `json:"log_successful_bookings"`
+	LogUnassigned     *bool  `json:"log_unassigned_usage"`
+	CheckBookingHints bool   `json:"retry_unconfirmed_bookings"`
+	Confirm           *bool  `json:"confirm_spool_before_print"`
+	MaterialWarning   *bool  `json:"preflight_material_warning"`
+	SpoolSuggestions  *bool  `json:"preflight_spool_suggestions"`
 }
 
 type printPreferences struct {
-	Confirm          bool `json:"confirm"`
-	MaterialWarning  bool `json:"material_warning"`
-	SpoolSuggestions bool `json:"spool_suggestions"`
+	Confirm          bool   `json:"confirm"`
+	MaterialWarning  bool   `json:"material_warning"`
+	SpoolSuggestions bool   `json:"spool_suggestions"`
+	UsageUnit        string `json:"usage_unit"`
+	StatsMode        string `json:"statistics_mode,omitempty"`
 }
 
 func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grants) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
+	if grants.Data == "" {
+		return fmt.Errorf("the module requires its data directory")
+	}
+	active, err := activeDataDirectory(grants.Data)
+	if err != nil {
+		return err
+	}
+	directory := filepath.Join(active, "assignments")
+	if err := os.MkdirAll(directory, 0700); err != nil {
+		return err
+	}
+	var saved storedPreferences
+	data, err := os.ReadFile(filepath.Join(active, preferencesFile))
+	if err == nil {
+		if err := json.Unmarshal(data, &saved); err != nil {
+			return fmt.Errorf("read Spoolman Connect preferences: %w", err)
+		}
+		saved.Values.URL = cfg.URL
+		cfg = saved.Values
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s, policy, err := runtimeSettings(cfg, directory)
+	if err != nil {
+		return err
+	}
+	m.dataDirectory, m.activeData, m.preferenceVersion = grants.Data, active, saved.Version
+	m.publishSettings(cfg, s, policy)
+	return nil
+}
+
+// Caller holds the write lock.
+func (m *module) publishSettings(cfg settings, s *spoolman, policy *printPreferences) {
+	m.configured = cfg
+	m.printPolicy.Store(policy)
+	m.spool.Store(s)
+	if cfg.BackupEnabled {
+		select {
+		case m.backupWake <- struct{}{}:
+		default:
+		}
+	}
+	log.Printf("Spoolman event=print_preferences confirm=%t material_warning=%t spool_suggestions=%t",
+		policy.Confirm, policy.MaterialWarning, policy.SpoolSuggestions)
+}
+
+func runtimeSettings(cfg settings, directory string) (*spoolman, *printPreferences, error) {
 	policy := &printPreferences{
 		Confirm:          cfg.Confirm == nil || *cfg.Confirm,
 		MaterialWarning:  cfg.MaterialWarning == nil || *cfg.MaterialWarning,
 		SpoolSuggestions: cfg.SpoolSuggestions == nil || *cfg.SpoolSuggestions,
+		UsageUnit:        "g",
 	}
-	m.printPolicy.Store(policy)
-	log.Printf("Spoolman event=print_preferences confirm=%t material_warning=%t spool_suggestions=%t",
-		policy.Confirm, policy.MaterialWarning, policy.SpoolSuggestions)
-	if grants.Data == "" {
-		return fmt.Errorf("the module requires its data directory")
+	if strings.EqualFold(strings.TrimSpace(cfg.UsageUnit), "mm") {
+		policy.UsageUnit = "mm"
 	}
-	directory := filepath.Join(grants.Data, "assignments")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return err
+	if cfg.StatsMode == "hidden" || cfg.StatsMode == "paused" {
+		policy.StatsMode = cfg.StatsMode
 	}
 	raw := strings.TrimSpace(cfg.URL)
 	if raw == "" {
-		m.spool.Store(nil)
 		log.Print("Spoolman: waiting for spoolman_url")
-		return nil
+		return nil, policy, nil
 	}
 	if !strings.Contains(raw, "://") {
 		raw = "http://" + raw
@@ -119,15 +183,30 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 	u, err := url.Parse(raw)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		m.spool.Store(&spoolman{invalid: true})
 		log.Print("Spoolman: invalid spoolman_url")
-		return nil
+		return &spoolman{invalid: true}, policy, nil
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
-	m.spool.Store(&spoolman{base: strings.TrimRight(u.String(), "/"), directory: directory, client: &http.Client{
-		Timeout:       5 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}})
+	retention := 90
+	switch strings.TrimSpace(cfg.HistoryRetention) {
+	case "30":
+		retention = 30
+	case "180":
+		retention = 180
+	case "unlimited":
+		retention = -1
+	}
+	s := &spoolman{base: strings.TrimRight(u.String(), "/"), directory: directory, checkBookingHints: cfg.CheckBookingHints,
+		historyRetention: retention,
+		statsRetention:   statisticsRetention(cfg.StatsRetention), statsMode: policy.StatsMode,
+		usageUnit: policy.UsageUnit, quietBookings: cfg.LogBookings != nil && !*cfg.LogBookings,
+		quietUnassigned: cfg.LogUnassigned != nil && !*cfg.LogUnassigned, client: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}}
+	if err := s.loadStatisticsGeneration(); err != nil {
+		return nil, nil, fmt.Errorf("load statistics reset: %w", err)
+	}
 	log.Printf("Spoolman: configured endpoint %s://%s", u.Scheme, u.Host)
-	return nil
+	return s, policy, nil
 }
