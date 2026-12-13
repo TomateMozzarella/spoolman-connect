@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased · 0.4.0
+## 0.4.0
+
+### Features
 
 - Show material, color, spool ID and remaining weight in both print flows. Choose a replacement without leaving the dialog. The Storage section shows the slicer requirements and predicted remaining weight when the file metadata supports it.
 - Pin favorite spools in this browser and filter by favorites. Choose which priority groups appear first in the spool pickers. Use the same search and filters across print flows, with the slicer color still guiding suitable suggestions.
@@ -8,8 +10,20 @@
 - Redesign spool details and provide a separate weight adjustment dialog. Edit the location and note, or open Spoolman from the detail view when available.
 - Add a refresh icon, last successful sync, and status information. Refresh on relevant printer events and shared browser changes, with periodic refresh as a fallback.
 - Show the installed version and an update indicator when Connect Local reports an update.
-- Fix statistics aggregation for older records with missing categories, improve booking review after temporary connection loss, and harden automatic backups and restore validation.
-- Keep review hints after a manual booking retry, and use archived spool profiles when acknowledging completed bookings. Accept Unicode notes and locations up to their documented character limits.
+- Switch between amounts and percentages in the statistics charts with one control.
+
+### Bug fixes
+
+- Fix statistics aggregation when older records lack material or color categories. Preserve the active statistics generation when restoring a backup without a source statistics key.
+- Preserve booking review hints after connection recovery and manual retries. Retain filament profiles across settings changes and load archived spool profiles when acknowledging an existing booking.
+- Accept Unicode notes and locations up to their documented character limits.
+- Keep automatic backups running after clock corrections and reuse verification results for unchanged backup files.
+
+### Security and reliability
+
+- Require an authenticated viewer for inventory and print policy reads. Keep inventory changes and printer operations subject to their existing permissions.
+- Restrict automatic backup writes to the opened backup directory. Ignore incomplete backups and reject invalid dates, quantities and spool IDs during import.
+- Allow tracking and backup workers to finish shutdown handling and limit the time spent waiting for printer discovery.
 
 ## 0.3.0
 

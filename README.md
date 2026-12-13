@@ -144,7 +144,7 @@ Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL re
 **Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.3.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.3.0.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.4.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.4.0.tar.gz -approve
 ```
 
 On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
@@ -153,7 +153,7 @@ For the official Docker image, the example assumes the container is named `prusa
 
 ```sh
 docker cp spoolman-connect-0.3.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.3.0.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.3.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.3.0.tar.gz -approve
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.4.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.4.0.tar.gz -approve
 docker restart prusa_connect
 ```
 
