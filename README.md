@@ -36,16 +36,16 @@ Find favorite spools, open spool details and adjust the remaining weight.
 
 ### Booking history, statistics and settings
 
-![Search bookings by print name](docs/assets/booking-history-0.3.jpg)
-![Filament usage statistics](docs/assets/statistics-0.3.jpg)
-![Settings dialog](docs/assets/settings-0.3.jpg)
-![Backup import preview and schedule](docs/assets/data-backup-0.3.jpg)
-![Review an unresolved deduction](docs/assets/booking-review-0.3.jpg)
-![Live extension log and export](docs/assets/live-log-0.3.jpg)
+![Search bookings by print name](docs/assets/booking-history-0.4.jpg)
+![Filament usage statistics](docs/assets/statistics-0.4.jpg)
+![Settings dialog](docs/assets/settings-0.4.jpg)
+![Backup import preview and schedule](docs/assets/data-backup-0.4.jpg)
+![Review an unresolved deduction](docs/assets/booking-review-0.4.jpg)
+![Live extension log and export](docs/assets/live-log-0.4.jpg)
 
 ### Printer cards and filament check
 
-![Color-coded printer cards](docs/assets/printer-cards-0.3.jpg)
+![Color-coded printer cards](docs/assets/printer-cards-0.4.jpg)
 ![Filament check in the Storage print dialog](docs/assets/filament-check-0.4.jpg)
 
 [Print with Spoolman confirmation](docs/assets/print-with-spoolman-0.4.jpg)
@@ -54,7 +54,7 @@ Find favorite spools, open spool details and adjust the remaining weight.
 
 ![Review spool and filament details](docs/assets/edit-spool-0.4.jpg)
 ![Choose a replacement roll before printing](docs/assets/roll-change-0.4.jpg)
-![Book measured usage by print](docs/assets/unbooked-usage-0.3.jpg)
+![Book measured usage by print](docs/assets/unbooked-usage-0.4.jpg)
 
 </details>
 
@@ -70,21 +70,21 @@ Find favorite spools, open spool details and adjust the remaining weight.
 <details>
 <summary>Book usage for an unassigned print</summary>
 
-![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.3.gif)
+![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.4.gif)
 
 </details>
 
 <details>
 <summary>Back up and restore your extension data</summary>
 
-![Export, preview and restore extension data](docs/assets/backup-and-restore-0.3.gif)
+![Export, preview and restore extension data](docs/assets/backup-and-restore-0.4.gif)
 
 </details>
 
 <details>
 <summary>Edit a spool in the inventory</summary>
 
-![Open a spool and edit inventory details](docs/assets/inventory-edit-0.3.gif)
+![Open a spool and edit inventory details](docs/assets/inventory-edit-0.4.gif)
 
 </details>
 

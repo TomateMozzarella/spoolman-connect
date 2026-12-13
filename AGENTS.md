@@ -23,6 +23,8 @@
 
 ## Test and release
 
+- Capture screenshots and demos for GitHub, GitHub Pages and the Prusa Marketplace with the English UI and English sample data. Use the version being documented and check all published image links.
+
 - Backend: `go test ./...` (the local replacement in [go.mod](go.mod) needs the Prusa SDK checkout in `.core`; use the ref pinned by the GitHub release workflow).
 - UI logic: `node --test ui/print.test.mjs ui/filament.test.mjs`. For bundle changes: `npm ci --prefix ui`, then `npm run build --prefix ui`.
 - Test the changed behavior first; run the applicable broader suite before release. Note any hardware or installed-host checks you did not run.
