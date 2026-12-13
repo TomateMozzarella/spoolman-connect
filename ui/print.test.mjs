@@ -38,3 +38,27 @@ for (const [spool, enabled, accept, prompt, starts, secondTool] of [
     if (starts) assert.deepEqual(requests[0], { path: { device_id: 'a' }, body: { path: 'usb/example.bgcode' } });
   });
 }
+
+test('confirmation includes the assigned spool details and tolerates unavailable inventory', async () => {
+  const spool = {id:58, filament:{name:'White', material:'PCTG', color_hex:'FFFFFF'}};
+  for (const unavailable of [false, true]) {
+    let starts = 0;
+    const host = {t:(key) => key, client:{async printDeviceFile() {
+      starts++;
+      return {command:{ok:true}};
+    }}};
+    const inventory = {async call(resource) {
+      if (resource === 'positions') return [{device:'a',tool:'0',spool_id:58}];
+      if (resource === 'print-policy') return {confirm:true};
+      if (unavailable) throw new Error('inventory offline');
+      return [spool, {id:99,filament:{name:'Other spool'}}];
+    }};
+    await printWithSpoolman(host, inventory, {deviceId:'a',path:'usb/test.bgcode'}, async (details) => {
+      assert.equal(details.tools[0].spool, unavailable ? undefined : spool);
+      assert.equal(details.inventoryUnavailable, unavailable ? true : undefined);
+      assert.equal(starts, 0);
+      return true;
+    });
+    assert.equal(starts, 1);
+  }
+});

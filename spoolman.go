@@ -37,6 +37,8 @@ type spool struct {
 	Remaining *float64   `json:"remaining_weight"`
 	Initial   *float64   `json:"initial_weight"`
 	Location  string     `json:"location"`
+	Comment   string     `json:"comment"`
+	FirstUsed *time.Time `json:"first_used,omitempty"`
 	LastUsed  *time.Time `json:"last_used,omitempty"`
 	Filament  struct {
 		ID       int      `json:"id"`
@@ -84,6 +86,7 @@ func (s *spoolman) request(ctx context.Context, method, path string, body io.Rea
 		return err
 	}
 	defer resp.Body.Close()
+	defer func() { _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return spoolmanHTTPError{status: resp.StatusCode}
 	}

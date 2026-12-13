@@ -47,6 +47,8 @@ type module struct {
 	preferenceVersion string
 	writes            sync.Mutex
 	backupWake        chan struct{}
+	backupRun         sync.Mutex
+	verifiedBackup    backupVerification
 }
 
 func main() {
@@ -77,11 +79,20 @@ func run() error {
 			Serves: []wirerpc.Method{wirerpc.MethodConfigure}}, openAPI)
 	}
 	methods[wirerpc.MethodConfigure] = wirerpc.ConfigureGranted(m.configure)
-	methods[wirerpc.MethodShutdown] = func(context.Context, wirerpc.Call) (any, error) { return nil, nil }
+	background, cancelBackground := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	methods[wirerpc.MethodShutdown] = func(context.Context, wirerpc.Call) (any, error) {
+		cancelBackground()
+		workers.Wait()
+		return nil, nil
+	}
 	methods[routesapi.MethodServe] = routesapi.Serve(m.routes())
-	go m.follow(ctx)
-	go m.followBackups(ctx)
-	return conn.Serve(ctx)
+	workers.Go(func() { m.follow(background) })
+	workers.Go(func() { m.followBackups(background) })
+	err = conn.Serve(ctx)
+	cancelBackground()
+	workers.Wait()
+	return err
 }
 
 type settings struct {
@@ -146,6 +157,13 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 
 // Caller holds the write lock.
 func (m *module) publishSettings(cfg settings, s *spoolman, policy *printPreferences) {
+	if previous := m.spool.Load(); previous != nil && s != nil &&
+		!previous.invalid && !s.invalid && previous.base == s.base && previous.directory == s.directory {
+		previous.profiles.Range(func(key, value any) bool {
+			s.profiles.Store(key, value)
+			return true
+		})
+	}
 	m.configured = cfg
 	m.printPolicy.Store(policy)
 	m.spool.Store(s)

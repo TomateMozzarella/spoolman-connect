@@ -31,10 +31,31 @@ func (t usageTotals) plus(other usageTotals) usageTotals {
 	return usageTotals{t.MM + other.MM, t.Grams + other.Grams, t.UnknownMM + other.UnknownMM}
 }
 
+func (t usageTotals) nonnegative() bool {
+	return t.MM >= 0 && t.Grams >= 0 && t.UnknownMM >= 0
+}
+
 type usageDay struct {
 	Total     usageTotals            `json:"total"`
 	Materials map[string]usageTotals `json:"materials,omitempty"`
 	Colors    map[string]usageTotals `json:"colors,omitempty"`
+}
+
+func (d usageDay) plus(other usageDay) usageDay {
+	d.Total = d.Total.plus(other.Total)
+	if len(other.Materials) > 0 && d.Materials == nil {
+		d.Materials = make(map[string]usageTotals, len(other.Materials))
+	}
+	if len(other.Colors) > 0 && d.Colors == nil {
+		d.Colors = make(map[string]usageTotals, len(other.Colors))
+	}
+	for key, value := range other.Materials {
+		addCategory(d.Materials, key, value)
+	}
+	for key, value := range other.Colors {
+		addCategory(d.Colors, key, value)
+	}
+	return d
 }
 
 func addCategory(totals map[string]usageTotals, key string, usage usageTotals) {
@@ -145,19 +166,7 @@ func (m *module) usageStatistics(w http.ResponseWriter, r *http.Request) {
 				if date < cutoff {
 					continue
 				}
-				total, exists := result[date]
-				if !exists {
-					result[date] = usage
-					continue
-				}
-				total.Total = total.Total.plus(usage.Total)
-				for key, value := range usage.Materials {
-					addCategory(total.Materials, key, value)
-				}
-				for key, value := range usage.Colors {
-					addCategory(total.Colors, key, value)
-				}
-				result[date] = total
+				result[date] = result[date].plus(usage)
 			}
 		}
 	}

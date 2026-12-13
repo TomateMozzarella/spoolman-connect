@@ -95,7 +95,35 @@ export function groupPreflightResults(results, materialWarning) {
   return {review, ready};
 }
 
-export function suggestSpools(result, results, spools) {
+export function prioritizeSpools(a, b, favorites, layout = defaultPickerLayout) {
+  const fav = layout.favorites ? Number(favorites.includes(b.id)) - Number(favorites.includes(a.id)) : 0;
+  const recent = layout.recent ? (Date.parse(b.last_used) || 0) - (Date.parse(a.last_used) || 0) : 0;
+  return layout.first === 'recent' ? recent || fav : fav || recent;
+}
+
+export const defaultPickerLayout = Object.freeze({favorites:true, recent:true, first:'favorites'});
+
+export function groupPickerSpools(spools, favorites, layout) {
+  const {favorites:showFavorites, recent:showRecent, first} = layout ?? defaultPickerLayout;
+  const ordered = first === 'recent' ? ['lastUsed', 'favorites'] : ['favorites', 'lastUsed'];
+  const groups = new Map([...ordered, 'all'].map((label) => [label, []]));
+  for (const spool of spools) {
+    const label = ordered.find((key) => key === 'favorites'
+      ? showFavorites && favorites.includes(spool.id)
+      : showRecent && Number.isFinite(Date.parse(spool.last_used))) ?? 'all';
+    groups.get(label).push(spool);
+  }
+  groups.get('lastUsed').sort((a,b) => Date.parse(b.last_used) - Date.parse(a.last_used));
+  return [...groups].flatMap(([label, items]) => items.length ? [{label, items}] : []);
+}
+
+export function remainingFraction(spool) {
+  if (!Number.isFinite(spool?.initial_weight) || spool.initial_weight <= 0 ||
+      !Number.isFinite(spool.remaining_weight)) return null;
+  return Math.min(1, Math.max(0, spool.remaining_weight / spool.initial_weight));
+}
+
+export function suggestSpools(result, results, spools, favorites = [], layout = defaultPickerLayout) {
   const expected = material(result.item.material);
   if (!result.position || result.position.pending_mm > 0 || !expected || result.required === null ||
       (result.status === 'preflightEnough' && !result.materialMismatch)) return [];
@@ -117,6 +145,6 @@ export function suggestSpools(result, results, spools) {
       : target ? Infinity : 0;
     return [{spool, margin, distance}];
   }).sort((a, b) => (a.distance === b.distance ? 0 : a.distance - b.distance) ||
-    a.margin - b.margin || a.spool.id - b.spool.id)
+    prioritizeSpools(a.spool, b.spool, favorites, layout) || a.margin - b.margin || a.spool.id - b.spool.id)
     .slice(0, 3).map(({spool}) => spool);
 }

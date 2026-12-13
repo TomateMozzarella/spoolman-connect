@@ -174,13 +174,18 @@ func (m *module) follow(ctx context.Context) {
 
 func (m *module) sample(ctx context.Context, s *spoolman) {
 	started := time.Now().UnixNano()
-	devices, err := m.devices(ctx, "")
+	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	devices, err := m.devices(listCtx, "")
+	cancel()
 	if err != nil {
 		logFailure("device_list_failed", err, "source=tracking")
 		return
 	}
 	for _, d := range devices {
 		for _, tool := range positions(d) {
+			if ctx.Err() != nil {
+				return
+			}
 			var r *reading
 			if d.Connected {
 				r = jobReading(d, tool)
@@ -273,6 +278,9 @@ func samePrint(a, b *printReading) bool {
 func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r *reading, started int64) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m.spool.Load() != s {
 		return nil
 	}

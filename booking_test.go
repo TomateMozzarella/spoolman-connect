@@ -175,12 +175,39 @@ func TestOfflineBookingResumesWithoutOptIn(t *testing.T) {
 
 func TestUsageRoutesRequireViewerPrincipal(t *testing.T) {
 	m := &module{}
-	for _, path := range []string{"/positions", "/usage-statistics"} {
+	for _, path := range []string{"/positions", "/usage-statistics", "/spools", "/print-policy", "/inventory-policy"} {
 		response := httptest.NewRecorder()
 		m.routes().ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		if response.Code != http.StatusForbidden {
 			t.Errorf("%s returned %d for an unnamed principal", path, response.Code)
 		}
+	}
+}
+
+func TestOfflineBookingCapturesNewReferenceBeforeResume(t *testing.T) {
+	var methods []string
+	s := &spoolman{base: "http://spoolman", directory: t.TempDir(), checkBookingHints: true,
+		client: &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+			methods = append(methods, req.Method)
+			if req.Method == http.MethodPut {
+				return nil, io.EOF
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+				`{"id":58,"last_used":"2026-12-01T10:00:00Z"}`))}, nil
+		})}}
+	key := assignmentKey(s, "printer", "0")
+	if err := s.recoverBooking(context.Background(), key, assignment{
+		SpoolID: 58, Pending: 19, PendingReason: "offline",
+	}, "printer", "0"); err == nil {
+		t.Fatal("expected the interrupted debit to require review")
+	}
+	a, err := s.load(key)
+	if err != nil || a.Pending != 19 || a.PendingReason != "connection_interrupted" ||
+		a.Attempt == nil || a.Attempt.LastUsed == nil {
+		t.Fatalf("missing debit reference or review state: %+v, %v", a, err)
+	}
+	if strings.Join(methods, ",") != "GET,PUT" {
+		t.Fatalf("unexpected requests: %v", methods)
 	}
 }
 
@@ -201,11 +228,37 @@ func TestManualRetryDoesNotTriggerUnconfirmedAutomaticReplay(t *testing.T) {
 		t.Fatalf("expected unconfirmed debit, got %v", err)
 	}
 	saved, err := s.load(key)
-	if err != nil || saved.Pending != 19 || saved.Version != 6 || saved.Attempt != nil {
+	if err != nil || saved.Pending != 19 || saved.Version != 6 || saved.Attempt == nil || !saved.Attempt.At.After(a.Attempt.At) {
 		t.Fatalf("unexpected intent: %+v (%v)", saved, err)
 	}
 	if err := s.recoverBooking(context.Background(), key, saved, "printer", "0"); err != nil || puts != 1 {
 		t.Fatalf("manual attempt was replayed, PUTs=%d (%v)", puts, err)
+	}
+	saved.Attempt.At = time.Now().Add(-time.Minute)
+	if err := s.recoverBooking(context.Background(), key, saved, "printer", "0"); err != nil || puts != 1 {
+		t.Fatalf("timestamp check replayed the manual attempt, PUTs=%d (%v)", puts, err)
+	}
+	checked, err := s.load(key)
+	if err != nil || !checked.Attempt.Checked || checked.Pending != 19 {
+		t.Fatalf("expected a pending debit with review hints: %+v (%v)", checked, err)
+	}
+}
+
+func TestArchivedRollProfileCanBeUsedToConfirmExistingBooking(t *testing.T) {
+	s := &spoolman{base: "http://spoolman",
+		client: &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+				`{"id":58,"archived":true,"filament":{"id":12,"diameter":1.75,"density":1.24,"material":"PLA","color_hex":"ff0000"}}`))}, nil
+		})}}
+	if _, err := s.bookingRoll(t.Context(), 58); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.debitRoll(t.Context(), 58); err == nil {
+		t.Fatal("archived roll accepted for a manual debit retry")
+	}
+	result := s.completeBooking(assignment{SpoolID: 58, Pending: 19}, "reviewed")
+	if len(result.History) != 1 || result.History[0].Grams <= 0 {
+		t.Fatalf("archived spool mass was lost: %+v", result.History)
 	}
 }
 

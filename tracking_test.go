@@ -88,6 +88,16 @@ func TestFeederReportsSlotsInsteadOfParent(t *testing.T) {
 	}
 }
 
+func TestPrintCancellationPreservesFinalExtrusion(t *testing.T) {
+	before := assignment{SpoolID: 58, Baseline: &reading{MM: 100, Epoch: 1,
+		Job: &printReading{ID: "test", Active: true, Started: 1}}}
+	after, changed := advance(before, &reading{MM: 107, Epoch: 1,
+		Job: &printReading{ID: "test", Active: false}})
+	if !changed || after.Pending != 7 || after.debitSpool() != 58 || after.Baseline.MM != 107 {
+		t.Fatalf("final measured extrusion was lost: %+v", after)
+	}
+}
+
 func TestPendingDebitPreservesLaterContinuousExtrusion(t *testing.T) {
 	var sent []float64
 	client := &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
@@ -167,10 +177,9 @@ func TestConfigureSpoolmanAddress(t *testing.T) {
 		if err := m.configure(context.Background(), settings{URL: raw}, grants); err != nil {
 			t.Fatal(err)
 		}
-		rec := httptest.NewRecorder()
-		m.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/spools", nil))
-		if rec.Code != want {
-			t.Fatalf("unexpected status for %q: %d", raw, rec.Code)
+		response := serveViewer(t, m, "/spools")
+		if response.Status != want {
+			t.Fatalf("unexpected status for %q: %d", raw, response.Status)
 		}
 	}
 }
@@ -332,13 +341,25 @@ func TestPreflightPreferencesCanBeDisabledIndependently(t *testing.T) {
 		if err := m.configure(context.Background(), tc.cfg, grants); err != nil {
 			t.Fatal(err)
 		}
-		rec := httptest.NewRecorder()
-		m.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/print-policy", nil))
+		response := serveViewer(t, m, "/print-policy")
 		var got printPreferences
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got != tc.want {
+		if err := json.Unmarshal(response.Body, &got); err != nil || got != tc.want {
 			t.Fatalf("got %+v (%v), want %+v", got, err, tc.want)
 		}
 	}
+}
+
+func serveViewer(t *testing.T, m *module, path string) routesapi.Response {
+	t.Helper()
+	params, err := json.Marshal(routesapi.Request{Method: http.MethodGet, Path: path, Principal: "test-viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := routesapi.Serve(m.routes())(t.Context(), wirerpc.Call{Params: params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result.(routesapi.Response)
 }
 
 type testTransport func(*http.Request) (*http.Response, error)

@@ -93,11 +93,11 @@ func (a assignment) recordBooking(state string, grams float64) assignment {
 	return a
 }
 
-func (s *spoolman) debitRoll(ctx context.Context, id int) (spool, error) {
+func (s *spoolman) bookingRoll(ctx context.Context, id int) (spool, error) {
 	var roll spool
 	err := s.request(ctx, http.MethodGet, fmt.Sprintf("/%d", id), nil, &roll)
-	if err == nil && (roll.ID != id || roll.Archived) {
-		err = fmt.Errorf("active spool #%d was not found", id)
+	if err == nil && roll.ID != id {
+		err = fmt.Errorf("spool #%d was not found", id)
 	}
 	if err == nil {
 		s.rememberMass(roll)
@@ -105,14 +105,25 @@ func (s *spoolman) debitRoll(ctx context.Context, id int) (spool, error) {
 	return roll, err
 }
 
+func (s *spoolman) debitRoll(ctx context.Context, id int) (spool, error) {
+	roll, err := s.bookingRoll(ctx, id)
+	if err == nil && roll.Archived {
+		err = fmt.Errorf("active spool #%d was not found", id)
+	}
+	return roll, err
+}
+
 func (s *spoolman) retryReviewedBooking(ctx context.Context, key string, a assignment) error {
-	if _, err := s.debitRoll(ctx, a.debitSpool()); err != nil {
+	roll, err := s.debitRoll(ctx, a.debitSpool())
+	if err != nil {
 		return err
 	}
 	reason := a.PendingReason
-	// Reserve the action before the PUT. Clear any old automatic retry evidence
-	// so an interrupted manual attempt remains for a person to review.
+	// Reserve the new attempt before the PUT. The timestamp is for review only.
 	a.PendingReason, a.Attempt = "", nil
+	if s.checkBookingHints {
+		a.Attempt = &debitAttempt{At: time.Now(), LastUsed: roll.LastUsed}
+	}
 	a.Version++
 	if err := s.save(key, a); err != nil {
 		return err
@@ -135,7 +146,7 @@ func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment,
 		if err := s.save(key, a); err != nil {
 			return err
 		}
-		if err := s.sendBooking(ctx, key, a); err != nil {
+		if err := s.finishBooking(ctx, key, a); err != nil {
 			return err
 		}
 		if !s.quietBookings {
@@ -150,7 +161,7 @@ func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment,
 		return nil
 	}
 	id := a.debitSpool()
-	roll, err := s.debitRoll(ctx, id)
+	roll, err := s.bookingRoll(ctx, id)
 	if err != nil {
 		return fmt.Errorf("check last_used for spool #%d: %w", id, err)
 	}

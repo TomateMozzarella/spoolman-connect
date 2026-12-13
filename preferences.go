@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -16,6 +15,11 @@ const preferencesFile = "preferences.json"
 type storedPreferences struct {
 	Version string   `json:"version"`
 	Values  settings `json:"values"`
+}
+
+func nextPreferenceVersion(current string) string {
+	previous, _ := strconv.ParseInt(current, 10, 64)
+	return strconv.FormatInt(max(time.Now().UnixNano(), previous+1), 10)
 }
 
 func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
@@ -46,20 +50,21 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusPreconditionFailed, "Die Einstellungen wurden in der Zwischenzeit geändert.")
 		return
 	}
-	next.Version = strconv.FormatInt(time.Now().UnixNano(), 10)
+	next.Version = nextPreferenceVersion(m.preferenceVersion)
 	cfg := next.Values
 	cfg.URL = m.configured.URL
 	if cfg.BackupEnabled {
-		dir, err := backupFolder(m.dataDirectory, cfg.BackupFolder)
+		root, err := openBackupRoot(m.dataDirectory, cfg.BackupFolder)
 		if err == nil {
-			var probe *os.File
-			probe, err = os.CreateTemp(dir, ".write-check-*")
-			if err == nil {
+			probe, name, createErr := createTempAt(root, ".write-check-")
+			err = createErr
+			if createErr == nil {
 				err = probe.Close()
-				if removeErr := os.Remove(probe.Name()); err == nil {
+				if removeErr := root.Remove(name); err == nil {
 					err = removeErr
 				}
 			}
+			_ = root.Close()
 		}
 		if err != nil {
 			logFailure("backup_failed", err, "stage=folder")

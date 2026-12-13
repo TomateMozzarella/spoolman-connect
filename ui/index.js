@@ -31,7 +31,7 @@ export default function register(host) {
     if (startingPrint || host.signal.aborted) return;
     startingPrint = true;
     try {
-      await printWithSpoolman(host, inventory, parsePrinterFileRef(ref), (details) => showPrintConfirmation(host, details));
+      await printWithSpoolman(host, inventory, parsePrinterFileRef(ref), (details) => showPrintConfirmation(host, inventory, details));
     } finally {
       startingPrint = false;
     }
@@ -51,7 +51,7 @@ export default function register(host) {
   }));
 }
 
-async function showPrintConfirmation(host, details) {
+async function showPrintConfirmation(host, inventory, details) {
   if (host.signal.aborted) return false;
   const previous = document.activeElement;
   let finish;
@@ -60,7 +60,7 @@ async function showPrintConfirmation(host, details) {
   host.signal.addEventListener('abort', abort, { once:true });
   let component;
   try {
-    component = mount(PrintConfirmation, { target:document.body, props:{ host, details, finish } });
+    component = mount(PrintConfirmation, { target:document.body, props:{ host, inventory, details, finish } });
     return await decision;
   } finally {
     host.signal.removeEventListener('abort', abort);

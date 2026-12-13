@@ -1,7 +1,43 @@
+import { defaultPickerLayout } from './filament.js';
+
 export function createInventory(host) {
   let snapshot = { rows: [], spools: [], loading: true, connection: '', positionsError: false, upstream: false, usageUnit: 'g', statisticsMode: '' };
+  const favoriteKey = 'spoolman-connect:favorites:' + host.namespace;
+  function readFavorites() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(favoriteKey) || '[]');
+      return Array.isArray(ids) ? ids.filter((id) => Number.isSafeInteger(id) && id > 0) : [];
+    } catch { return []; }
+  }
+  snapshot.favorites = readFavorites();
+  const pickerLayoutKey = 'spoolman-connect:picker-layout:' + host.namespace;
+  function readPickerLayout() {
+    try {
+      const value = JSON.parse(localStorage.getItem(pickerLayoutKey) || '{}');
+      return {favorites:value.favorites !== false, recent:value.recent !== false,
+        first:value.first === 'recent' ? 'recent' : 'favorites'};
+    } catch { return defaultPickerLayout; }
+  }
+  snapshot.pickerLayout = readPickerLayout();
+
+  function setPickerLayout(change) {
+    const pickerLayout = {...snapshot.pickerLayout, ...change};
+    try { localStorage.setItem(pickerLayoutKey, JSON.stringify(pickerLayout)); } catch {}
+    publish({pickerLayout});
+  }
+
+  function toggleFavorite(id) {
+    const favorites = snapshot.favorites.includes(id)
+      ? snapshot.favorites.filter((favorite) => favorite !== id)
+      : [...snapshot.favorites, id];
+    try { localStorage.setItem(favoriteKey, JSON.stringify(favorites)); } catch {}
+    publish({favorites});
+  }
+
   let pending;
+  let lastAttempt = 0;
   let statisticsPending;
+  let versionPending;
   const listeners = new Set();
 
   function publish(change) {
@@ -41,6 +77,7 @@ export function createInventory(host) {
   function refresh() {
     if (pending) return pending;
     if (host.signal.aborted) return Promise.resolve();
+    lastAttempt = Date.now();
     publish({loading: true});
     const retry = snapshot.connection !== 'ready';
     pending = Promise.allSettled([read('positions', retry), read('spools', retry), read('print-policy', false)]).then(([fleet, inventory, policy]) => {
@@ -55,6 +92,7 @@ export function createInventory(host) {
         positionsError: fleet.status !== 'fulfilled',
         spools: connection === 'ready' ? inventory.value : connection === 'unavailable' ? snapshot.spools : [],
         connection,
+        lastSync: connection === 'ready' && fleet.status === 'fulfilled' ? Date.now() : snapshot.lastSync,
         upstream: code === 'spoolman-connect/UPSTREAM',
         usageUnit: policy.status === 'fulfilled' ? (policy.value?.usage_unit === 'mm' ? 'mm' : 'g') : snapshot.usageUnit,
         statisticsMode: policy.status === 'fulfilled' ? (policy.value?.statistics_mode || '') : snapshot.statisticsMode,
@@ -67,6 +105,8 @@ export function createInventory(host) {
     try {
       await call('positions', { device: row.device, tool: row.tool, spool_id: spool, resolve, book, print,
         version: row.version, assignment_version: row.assignment_version, source, retry });
+      if (!host.signal.aborted) channel?.postMessage('changed');
+      void refreshStatistics();
     } finally {
       if (pending) await pending;
       await refresh();
@@ -75,6 +115,7 @@ export function createInventory(host) {
 
   async function editSpool(spoolId, changes) {
     await call('spools', changes, spoolId);
+    if (!host.signal.aborted) channel?.postMessage('changed');
     if (pending) await pending;
     await refresh();
   }
@@ -139,7 +180,30 @@ export function createInventory(host) {
   }
 
   function refreshDashboard() {
-    return Promise.all([refresh(), refreshStatistics()]);
+    return Promise.all([refresh(), refreshStatistics(), refreshVersion()]);
+  }
+
+  function refreshVersion() {
+    if (versionPending || host.signal.aborted) return versionPending;
+    versionPending = (async () => {
+      const [document, outdated] = await Promise.allSettled([
+        host.client.getModuleOpenapi({path:{namespace:host.namespace}}, host.signal),
+        host.client.listModuleOutdated({}, host.signal),
+      ]);
+      if (host.signal.aborted) return;
+      const own = outdated.status === 'fulfilled'
+        ? outdated.value.items?.find((item) => item.namespace === host.namespace) : undefined;
+      publish({
+        installedVersion: own?.installed ||
+          (document.status === 'fulfilled' ? document.value.info?.version : snapshot.installedVersion),
+        updateVersion: own?.status === 'update-possible' ? own.allowed :
+          own?.status === 'blocked' ? own.latest : undefined,
+        updateStatus: own?.status || 'unknown',
+      });
+    })().catch(() => {
+      if (!host.signal.aborted) publish({updateStatus:'unknown', updateVersion:undefined});
+    }).finally(() => { versionPending = undefined; });
+    return versionPending;
   }
 
   async function backup(action, body) {
@@ -156,11 +220,43 @@ export function createInventory(host) {
     return result;
   }
 
+  let eventTimer;
+  function refreshSoon() {
+    if (eventTimer || host.signal.aborted) return;
+    eventTimer = setTimeout(async () => {
+      await pending;
+      eventTimer = undefined;
+      if (!host.signal.aborted) await Promise.all([refresh(), refreshStatistics()]);
+    }, 350);
+  }
+
+  // Local writes notify other browser tabs. The host stream also catches printer
+  // state changes and gaps after reconnect; periodic reads cover external edits.
+  const channel = typeof BroadcastChannel === 'function' && typeof window !== 'undefined'
+    ? new BroadcastChannel(favoriteKey + ':changes') : null;
+  channel?.addEventListener('message', refreshSoon);
+  globalThis.window?.addEventListener('storage', (event) => {
+    if (event.key === favoriteKey) publish({favorites: readFavorites()});
+    if (event.key === pickerLayoutKey) publish({pickerLayout:readPickerLayout()});
+  }, {signal:host.signal});
+  if (typeof host.client.events === 'function') void (async () => {
+    try {
+      const types = ['com.prusa.connect.device.presence.changed',
+        'com.prusa.connect.device.state.changed', 'com.prusa.connect.device.telemetry.sampled',
+        'com.prusa.connect.stream.continuity.lost'];
+      for await (const event of host.client.events({types, interval:10000, signal:host.signal})) {
+        const telemetry = event.type === 'com.prusa.connect.device.telemetry.sampled';
+        const justRefreshed = Date.now() - lastAttempt < 8000;
+        if (!telemetry || (!justRefreshed && snapshot.rows.some((row) => row.printing))) refreshSoon();
+      }
+    } catch { /* The periodic refresh remains available. */ }
+  })();
+  globalThis.window?.addEventListener('online', refreshSoon, {signal:host.signal});
   void refresh();
   const timer = setInterval(refresh, 30000);
-  host.signal.addEventListener('abort', () => clearInterval(timer), {once:true});
+  host.signal.addEventListener('abort', () => { clearInterval(timer); clearTimeout(eventTimer); channel?.close(); }, {once:true});
   return {
-    refresh, refreshDashboard, refreshStatistics, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup,
+    toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);

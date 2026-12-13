@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkFilament, colourGroup, filamentNeeds, groupPreflightResults, matchesSpool, suggestSpools } from './filament.js';
+import { checkFilament, colourGroup, filamentNeeds, groupPreflightResults, groupPickerSpools, matchesSpool, prioritizeSpools, remainingFraction, suggestSpools } from './filament.js';
 
 test('uses only reported filaments and preserves unknown requirements', () => {
   const items = [
@@ -86,4 +86,31 @@ test('groups review items ahead of the passing tools on an eight-tool print', ()
   const tools = [ready[0], shortage, ...ready.slice(1), mismatch, missing];
   assert.deepEqual(groupPreflightResults(tools, true), {review:[shortage, mismatch, missing], ready});
   assert.deepEqual(groupPreflightResults(tools, false), {review:[shortage, missing], ready:[...ready, mismatch]});
+});
+
+test('favorite rolls lead manual selection and recent use breaks ties', () => {
+  const unknown = {id: 1};
+  const recentlyUsed = {id: 2, last_used: '2026-12-10T12:00:00Z'};
+  const favorite = {id: 3, last_used: '2026-12-01T12:00:00Z'};
+  assert.deepEqual([unknown, recentlyUsed, favorite].sort((a,b) => prioritizeSpools(a,b,[3])).map((spool) => spool.id), [3,2,1]);
+});
+
+test('a remaining weight with unknown capacity never produces a misleading fill level', () => {
+  assert.equal(remainingFraction({remaining_weight: 250}), null);
+  assert.equal(remainingFraction({remaining_weight: 0, initial_weight: 1000}), 0);
+  assert.equal(remainingFraction({remaining_weight: 125, initial_weight: 250}), .5);
+  assert.equal(remainingFraction({remaining_weight: 501, initial_weight: 500}), 1);
+});
+test('picker layout orders groups, avoids duplicates and preserves spools when groups are hidden', () => {
+  const ordinary = {id: 1};
+  const recentlyUsed = {id: 2, last_used: '2026-12-10T12:00:00Z'};
+  const favoriteAndRecent = {id: 3, last_used: '2026-12-11T12:00:00Z'};
+  const favorite = {id: 4};
+  const stock = [ordinary, recentlyUsed, favoriteAndRecent, favorite];
+  const favorites = [3,4];
+  const groups = (layout) => groupPickerSpools(stock, favorites, layout)
+    .map(({label, items}) => [label, items.map((spool) => spool.id)]);
+  assert.deepEqual(groups(undefined), [['favorites',[3,4]], ['lastUsed',[2]], ['all',[1]]]);
+  assert.deepEqual(groups({favorites:true, recent:true, first:'recent'}), [['lastUsed',[3,2]], ['favorites',[4]], ['all',[1]]]);
+  assert.deepEqual(groups({favorites:false, recent:false, first:'recent'}), [['all',[1,2,3,4]]]);
 });

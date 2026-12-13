@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -189,8 +188,31 @@ func validBackup(b backupData) bool {
 		a := record.State
 		if !assignmentFilename.MatchString(key) || a.Pending < 0 || a.Unassigned < 0 ||
 			a.SpoolID < 0 || a.PendingSpool < 0 || (a.Pending > 0 && a.debitSpool() <= 0) ||
-			a.Version >= 1<<53-1 || a.Revision >= 1<<53-1 {
+			a.Version >= 1<<53-1 || a.Revision >= 1<<53-1 ||
+			a.PendingPrint.MM < 0 || (a.Baseline != nil && a.Baseline.MM < 0) {
 			return false
+		}
+		for _, print := range a.Prints {
+			if print.MM < 0 {
+				return false
+			}
+		}
+		for _, entry := range a.History {
+			if entry.MM < 0 || entry.Grams < 0 || entry.SpoolID < 0 {
+				return false
+			}
+		}
+		for date, usage := range a.UsageDays {
+			if _, err := time.Parse(time.DateOnly, date); err != nil || !usage.Total.nonnegative() {
+				return false
+			}
+			for _, categories := range []map[string]usageTotals{usage.Materials, usage.Colors} {
+				for _, totals := range categories {
+					if !totals.nonnegative() {
+						return false
+					}
+				}
+			}
 		}
 	}
 	for key, generation := range b.Statistics {
@@ -411,7 +433,7 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 }
 
 func (m *module) activateRestore(b backupData, assignments map[string]assignment) error {
-	version := strconv.FormatInt(time.Now().UnixNano(), 10)
+	version := nextPreferenceVersion(m.preferenceVersion)
 	name := "restore-" + version
 	dir := filepath.Join(m.dataDirectory, name)
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -441,7 +463,11 @@ func (m *module) activateRestore(b backupData, assignments map[string]assignment
 			return err
 		}
 	}
-	if err := writeJSON(state, activeKey, b.Statistics[b.ActiveStatistics]); err != nil {
+	sourceKey := b.ActiveStatistics
+	if sourceKey == "" {
+		sourceKey = activeKey
+	}
+	if err := writeJSON(state, activeKey, b.Statistics[sourceKey]); err != nil {
 		return err
 	}
 	cfg := b.Preferences
@@ -480,23 +506,28 @@ func validBackupPreferences(cfg settings) bool {
 			!strings.HasPrefix(cfg.BackupFolder, `\\`) && !strings.HasPrefix(cfg.BackupFolder, "//"))
 }
 
-func backupFolder(root, configured string) (string, error) {
+func openBackupRoot(root, configured string) (*os.Root, error) {
 	parent := root
 	if configured != "" {
 		parent = configured
 	}
-	dir := filepath.Join(parent, "spoolman-connect-backups")
-	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", err
-	}
-	info, err := os.Lstat(dir)
+	base, err := os.OpenRoot(parent)
 	if err != nil {
-		return "", err
+		return nil, err
+	}
+	defer base.Close()
+	const folder = "spoolman-connect-backups"
+	if err := base.Mkdir(folder, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	info, err := base.Lstat(folder)
+	if err != nil {
+		return nil, err
 	}
 	if !info.IsDir() {
-		return "", errors.New("invalid backup directory")
+		return nil, errors.New("invalid backup directory")
 	}
-	return dir, nil
+	return base.OpenRoot(folder)
 }
 
 func (m *module) followBackups(ctx context.Context) {
@@ -518,23 +549,25 @@ func (m *module) followBackups(ctx context.Context) {
 }
 
 func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
+	m.backupRun.Lock()
+	defer m.backupRun.Unlock()
 	m.writes.Lock()
-	defer m.writes.Unlock()
-	if !m.configured.BackupEnabled || m.dataDirectory == "" {
+	config, directory, version := m.configured, m.dataDirectory, m.preferenceVersion
+	m.writes.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !config.BackupEnabled || directory == "" {
 		return nil
 	}
-	hours, keep := m.configured.BackupHours, m.configured.BackupKeep
+	hours, keep := config.BackupHours, config.BackupKeep
 	if hours == 0 {
 		hours = 24
 	}
 	if keep == 0 {
 		keep = 7
 	}
-	dir, err := backupFolder(m.dataDirectory, m.configured.BackupFolder)
-	if err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(dir)
+	root, err := openBackupRoot(directory, config.BackupFolder)
 	if err != nil {
 		return err
 	}
@@ -555,10 +588,21 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 		}
 	}
 	slices.Sort(backups)
-	if len(backups) > 0 {
-		last, err := time.Parse("20060102T150405.000000000Z", strings.TrimSuffix(strings.TrimPrefix(backups[len(backups)-1], "spoolman-connect-"), ".json"))
-		if err == nil && now.Sub(last) < time.Duration(hours)*time.Hour {
-			return pruneBackups(root, backups, keep)
+	const stamp = "20060102T150405.000000000Z"
+	now = now.UTC()
+	name := "spoolman-connect-" + now.Format(stamp) + ".json"
+	past, exact := slices.BinarySearch(backups, name)
+	if exact {
+		past++
+	}
+	next := now.Add(-time.Duration(hours) * time.Hour)
+	for i := past - 1; i >= 0; i-- {
+		last, err := time.Parse(stamp, strings.TrimSuffix(strings.TrimPrefix(backups[i], "spoolman-connect-"), ".json"))
+		if err == nil && !last.After(next) {
+			break
+		}
+		if err == nil && m.verifiedBackup.valid(root, backups[i]) {
+			return pruneBackupCandidates(root, backups, past, keep)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -567,7 +611,13 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	m.writes.Lock()
+	if m.configured != config || m.dataDirectory != directory || m.preferenceVersion != version {
+		m.writes.Unlock()
+		return nil
+	}
 	b, err := m.collectBackup(devices)
+	m.writes.Unlock()
 	if err != nil {
 		return err
 	}
@@ -576,33 +626,80 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	name := "spoolman-connect-" + now.Format("20060102T150405.000000000Z") + ".json"
-	if err := writeJSON(dir, name, json.RawMessage(data)); err != nil {
+	if err := writeAutomaticBackup(root, name, data); err != nil {
 		return err
 	}
-	backups = append(backups, name)
+	backups = slices.Insert(backups, past, name)
 	log.Printf("Spoolman event=automatic_backup_saved records=%d keep=%d", len(b.Assignments), keep)
-	return pruneBackups(root, backups, keep)
+	return pruneBackupCandidates(root, backups, past+1, keep)
 }
 
-func pruneBackups(root *os.Root, backups []string, keep int) error {
+func pruneBackupCandidates(root *os.Root, backups []string, past, keep int) error {
+	if len(backups) <= keep {
+		return nil
+	}
+	// Prefer a recent backup on the corrected clock over backups dated in the future.
+	backups = append(slices.Clone(backups[past:]), backups[:past]...)
+	backups = slices.DeleteFunc(backups, func(name string) bool { return !isAutomaticBackup(root, name) })
 	for _, name := range backups[:max(0, len(backups)-keep)] {
-		data, err := root.Open(name)
-		if err != nil {
-			return err
-		}
-		var header struct {
-			Format  int       `json:"format"`
-			Created time.Time `json:"created"`
-		}
-		err = json.NewDecoder(io.LimitReader(data, backupLimit)).Decode(&header)
-		_ = data.Close()
-		if err != nil || header.Format != 1 || name != "spoolman-connect-"+header.Created.UTC().Format("20060102T150405.000000000Z")+".json" {
-			continue
-		}
 		if err := root.Remove(name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type backupVerification struct {
+	directory string
+	info      os.FileInfo
+}
+
+func (v *backupVerification) valid(root *os.Root, name string) bool {
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	if v.directory == root.Name() && v.info != nil && v.info.Name() == name &&
+		v.info.Size() == info.Size() && v.info.ModTime().Equal(info.ModTime()) && os.SameFile(v.info, info) {
+		return true
+	}
+	if !isAutomaticBackup(root, name) {
+		return false
+	}
+	*v = backupVerification{directory: root.Name(), info: info}
+	return true
+}
+
+// Backups are immutable, with a unique timestamped name. A partial write is
+// removed on error and ignored by later runs if the process stops mid-write.
+func writeAutomaticBackup(root *os.Root, name string, data []byte) error {
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = root.Remove(name)
+	}
+	return err
+}
+
+func isAutomaticBackup(root *os.Root, name string) bool {
+	data, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer data.Close()
+	var header struct {
+		Format  int       `json:"format"`
+		Created time.Time `json:"created"`
+	}
+	decoder := json.NewDecoder(io.LimitReader(data, backupLimit+1))
+	return decoder.Decode(&header) == nil && header.Format == 1 &&
+		name == "spoolman-connect-"+header.Created.UTC().Format("20060102T150405.000000000Z")+".json"
 }

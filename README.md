@@ -6,9 +6,9 @@ See which spools are assigned to your printer tools, MMU slots, and INDX positio
 
 ## Demo
 
-Browse the inventory, search the booking history, review a debit and open the usage statistics.
+Find favorite spools, open spool details and adjust the remaining weight.
 
-![Spoolman Connect demo showing the inventory, booking history, debit review and statistics](docs/assets/demo-overview-0.3.gif)
+![Spoolman Connect demo showing favorites, roll details, and weight adjustment](docs/assets/demo-overview-0.4.gif)
 
 ## Features
 
@@ -27,7 +27,9 @@ Browse the inventory, search the booking history, review a debit and open the us
 
 ## Screenshots
 
-![Inventory table and tool cards](docs/assets/inventory-0.3.jpg)
+![Inventory table with favorites and color-coded fill levels](docs/assets/inventory-0.4.jpg)
+
+[Mobile inventory cards](docs/assets/mobile-inventory-0.4.jpg)
 
 <details>
 <summary>See the other screens</summary>
@@ -44,12 +46,14 @@ Browse the inventory, search the booking history, review a debit and open the us
 ### Printer cards and filament check
 
 ![Color-coded printer cards](docs/assets/printer-cards-0.3.jpg)
-![Filament check in the print dialog](docs/assets/filament-check-0.3.jpg)
+![Filament check in the Storage print dialog](docs/assets/filament-check-0.4.jpg)
+
+[Print with Spoolman confirmation](docs/assets/print-with-spoolman-0.4.jpg)
 
 ### Inventory editing, roll changes, and usage reconciliation
 
-![Edit remaining weight and location](docs/assets/edit-spool-0.3.jpg)
-![Choose a replacement roll](docs/assets/roll-change-0.3.jpg)
+![Review spool and filament details](docs/assets/edit-spool-0.4.jpg)
+![Choose a replacement roll before printing](docs/assets/roll-change-0.4.jpg)
 ![Book measured usage by print](docs/assets/unbooked-usage-0.3.jpg)
 
 </details>
@@ -59,7 +63,7 @@ Browse the inventory, search the booking history, review a debit and open the us
 <details>
 <summary>Change a roll during a paused print</summary>
 
-![Find a replacement roll in the spool picker](docs/assets/roll-change-0.3.gif)
+![Compare the two print flows and choose a replacement roll](docs/assets/roll-change-0.4.gif)
 
 </details>
 

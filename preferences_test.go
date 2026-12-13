@@ -45,3 +45,21 @@ func TestPreferencesRejectAddressAndAnonymousRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsRefreshPreservesOnlyMatchingSpoolmanProfiles(t *testing.T) {
+	dir := t.TempDir()
+	m := &module{}
+	old := &spoolman{base: "http://spoolman:7912", directory: dir}
+	old.profiles.Store(58, filamentProfile{material: "PLA"})
+	m.spool.Store(old)
+	same := &spoolman{base: old.base, directory: dir}
+	m.publishSettings(settings{}, same, &printPreferences{})
+	if same.usageProfile(58).material != "PLA" {
+		t.Fatal("profile was lost when refreshing settings")
+	}
+	different := &spoolman{base: "http://other:7912", directory: dir}
+	m.publishSettings(settings{}, different, &printPreferences{})
+	if different.usageProfile(58).material != "" {
+		t.Fatal("profile leaked to a different Spoolman instance")
+	}
+}

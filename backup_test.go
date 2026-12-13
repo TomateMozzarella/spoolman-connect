@@ -128,6 +128,46 @@ func TestBackupRoutesRequirePermissionAndRejectUnsafeData(t *testing.T) {
 	}
 }
 
+func TestRestorePreservesTargetStatisticsWithoutActiveSource(t *testing.T) {
+	m := &module{}
+	if err := m.configure(context.Background(), settings{URL: "spoolman:7912"}, wirerpc.Grants{Data: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	key := m.spool.Load().statisticsKey()
+	b := backupData{Statistics: map[string]int64{key: 123}}
+	if err := m.activateRestore(b, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.spool.Load().statsGeneration.Load(); got != 123 {
+		t.Fatalf("restored generation: %d", got)
+	}
+}
+
+func TestBackupAcceptsMissingCategoriesAndRejectsInvalidUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state assignment
+		valid bool
+	}{
+		{"missing categories", assignment{UsageDays: map[string]usageDay{"2026-12-01": {}}}, true},
+		{"bad date", assignment{UsageDays: map[string]usageDay{"2026-02-31": {}}}, false},
+		{"negative category", assignment{UsageDays: map[string]usageDay{"2026-12-01": {
+			Colors: map[string]usageTotals{"aabbcc": {MM: -1}},
+		}}}, false},
+		{"negative history", assignment{History: []bookedUsage{{Grams: -1}}}, false},
+		{"negative history spool", assignment{History: []bookedUsage{{SpoolID: -1}}}, false},
+		{"negative open print", assignment{Prints: map[string]openUsage{"job": {MM: -1}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := backupData{Format: 1, Preferences: portableSettings(settings{}), Statistics: map[string]int64{},
+				Assignments: map[string]backupRecord{strings.Repeat("a", 64) + ".json": {State: tc.state}}}
+			if got := validBackup(b); got != tc.valid {
+				t.Fatalf("validBackup = %t, want %t", got, tc.valid)
+			}
+		})
+	}
+}
+
 func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -140,15 +180,33 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	for i := range 3 {
 		created := now.Add(time.Hour * time.Duration(i))
 		name := "spoolman-connect-" + created.Format("20060102T150405.000000000Z") + ".json"
-		if err := writeJSON(dir, name, backupData{Format: 1, Created: created}); err != nil {
+		data, err := marshalBackup(backupData{Format: 1, Created: created})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if err := writeAutomaticBackup(root, name, data); err != nil {
+			t.Fatal(err)
+		}
+		if !isAutomaticBackup(root, name) {
+			t.Fatalf("complete backup not recognized: %s", name)
 		}
 		names = append(names, name)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "notes.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneBackups(root, names, 2); err != nil {
+	partial := "spoolman-connect-" + now.Add(24*time.Hour).Format("20060102T150405.000000000Z") + ".json"
+	if err := writeAutomaticBackup(root, partial, []byte(`{"format":1,"created":`)); err != nil {
+		t.Fatal(err)
+	}
+	if isAutomaticBackup(root, partial) {
+		t.Fatal("incomplete backup accepted")
+	}
+	var verification backupVerification
+	if !verification.valid(root, names[2]) || !verification.valid(root, names[2]) || verification.valid(root, partial) {
+		t.Fatal("unexpected automatic backup verification")
+	}
+	if err := pruneBackupCandidates(root, names, len(names), 2); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.Stat(names[0]); !os.IsNotExist(err) {
@@ -158,5 +216,14 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 		if _, err := root.Stat(name); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := pruneBackupCandidates(root, []string{names[1], names[2], partial}, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat(names[1]); err != nil {
+		t.Fatal("lost the most recent valid backup on the corrected clock", err)
+	}
+	if _, err := root.Stat(names[2]); !os.IsNotExist(err) {
+		t.Fatalf("future backup used the only retention slot: %v", err)
 	}
 }

@@ -82,10 +82,12 @@
   <section class="chart">
     <div class="chart-toolbar">
       <h3>{title}</h3>
-      <div class="unit-switch" aria-label={`${title} · ${t('statsChartDisplay')}`} role="group">
-        <button type="button" aria-pressed={!showPercent} onclick={() => changeDisplay(false)}>{units}</button>
-        <button type="button" aria-pressed={showPercent} onclick={() => changeDisplay(true)}>%</button>
-      </div>
+      <button class="unit-toggle" type="button" aria-pressed={showPercent}
+        aria-label={`${title}: ${t('statsShowPercent')}`}
+        title={showPercent ? t('statsShowAmount').replace('{unit}', units) : t('statsShowPercent')}
+        onclick={() => changeDisplay(!showPercent)}>
+        <span aria-hidden="true">{showPercent ? '%' : units}</span>
+      </button>
     </div>
     {#if !ranked.length}
       <p>{t('statsEmpty')}</p>
@@ -188,10 +190,10 @@
   .chart-head { margin:1.2rem 0 .65rem; }
   .chart-toolbar { min-height:2rem; }
   .chart-head select { padding:.35rem; }
-  .breakdown-controls,.unit-switch { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
-  .unit-switch button { display:grid; place-items:center; min-width:2.4rem; padding:.35rem; border-radius:.35rem;
-    background:transparent; color:inherit; border:1px solid var(--border,#777); }
-  .unit-switch button[aria-pressed="true"] { border-color:#f47e45; background:color-mix(in srgb,#f47e45 14%,transparent); }
+  .breakdown-controls { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
+  .unit-toggle { display:grid; place-items:center; box-sizing:border-box; width:2.35rem; height:2.35rem; padding:0;
+    border-radius:.35rem; background:transparent; color:inherit; border:1px solid var(--border,#777); cursor:pointer; font-weight:600; }
+  .unit-toggle:focus-visible { outline:2px solid #f47e45; outline-offset:2px; }
   .quantity { font-size:1.6rem; font-variant-numeric:tabular-nums; }
   .chart ul { list-style:none; margin:0; padding:0; display:grid; gap:.65rem; }
   .distribution-track { width:100%; height:.45rem; overflow:hidden; border-radius:.35rem;

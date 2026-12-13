@@ -144,8 +144,8 @@
       "get": {
         "operationId": "spoolman-inventory-policy",
         "summary": "Read inventory edit permission",
-        "description": "Reports whether the caller may edit the shared Spoolman inventory.",
-        "responses": {"200": {"description": "Inventory edit permission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"edit": {"type": "boolean"}}}}}}}
+        "description": "Requires a signed-in viewer. Reports whether the caller may edit the shared Spoolman inventory.",
+        "responses": {"200": {"description": "Inventory edit permission.", "content": {"application/json": {"schema": {"type": "object", "properties": {"edit": {"type": "boolean"}, "spoolman_url": {"type": "string", "format": "uri"}}}}}}}
       }
     },
     "/spools/{id}": {
@@ -158,6 +158,7 @@
           "type": "object",
           "properties": {
             "location": {"type": "string", "maxLength": 256},
+            "comment": {"type": "string", "maxLength": 1024},
             "remaining_weight": {"type": "number", "minimum": 0},
             "archived": {"type": "boolean"}
           }
@@ -169,7 +170,7 @@
       "get": {
         "operationId": "spoolman-print-policy",
         "summary": "Read the print confirmation preference",
-        "description": "Returns the confirmation preference for printer files and the advisory preferences for the storage print dialog.",
+        "description": "Requires a signed-in viewer. Returns the confirmation preference for printer files and the advisory preferences for the storage print dialog.",
         "responses": {"200": {"description": "The current print preferences and consumption display unit.", "content": {"application/json": {"schema": {"type":"object","properties":{"confirm":{"type":"boolean"},"material_warning":{"type":"boolean"},"spool_suggestions":{"type":"boolean"},"usage_unit":{"type":"string","enum":["g","mm"]},"statistics_mode":{"type":"string","enum":["hidden","paused"]}}}}}}}
       }
     },
@@ -177,8 +178,8 @@
       "get": {
         "operationId": "list-spoolman-spools",
         "summary": "List active reels",
-        "description": "Returns the active inventory from the configured Spoolman instance.",
-        "responses": {"200": {"$ref": "#/components/responses/Rows"}}
+        "description": "Requires a signed-in viewer. Returns the active inventory from the configured Spoolman instance.",
+        "responses": {"200": {"$ref": "#/components/responses/Rows"}, "403": {"description": "No viewer principal."}}
       }
     },
     "/positions": {

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased · 0.4.0
+
+- Show material, color, spool ID and remaining weight in both print flows. Choose a replacement without leaving the dialog. The Storage section shows the slicer requirements and predicted remaining weight when the file metadata supports it.
+- Pin favorite spools in this browser and filter by favorites. Choose which priority groups appear first in the spool pickers. Use the same search and filters across print flows, with the slicer color still guiding suitable suggestions.
+- Show a color-coded fill level when the initial weight is known. Display inventory as cards on small screens.
+- Redesign spool details and provide a separate weight adjustment dialog. Edit the location and note, or open Spoolman from the detail view when available.
+- Add a refresh icon, last successful sync, and status information. Refresh on relevant printer events and shared browser changes, with periodic refresh as a fallback.
+- Show the installed version and an update indicator when Connect Local reports an update.
+- Fix statistics aggregation for older records with missing categories, improve booking review after temporary connection loss, and harden automatic backups and restore validation.
+- Keep review hints after a manual booking retry, and use archived spool profiles when acknowledging completed bookings. Accept Unicode notes and locations up to their documented character limits.
+
 ## 0.3.0
 
 - Keep the Spoolman URL in the host settings and group other options in a full-size dialog opened from the extension header.
