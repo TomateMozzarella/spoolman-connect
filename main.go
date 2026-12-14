@@ -25,7 +25,7 @@ import (
 )
 
 const name = "spoolman-connect"
-const version = "0.4.0"
+const version = "0.4.1"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -142,6 +142,7 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 			return fmt.Errorf("read Spoolman Connect preferences: %w", err)
 		}
 		saved.Values.URL = cfg.URL
+		saved.Values.BackupFolder = ""
 		cfg = saved.Values
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

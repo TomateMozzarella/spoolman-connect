@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1
+
+### Security
+
+- Store automatic backups inside the extension data directory. Ignore custom paths saved by earlier versions and reject new custom paths.
+- Include only printers visible to the signed-in user in manual backup exports.
+- Require permission to operate every affected printer before previewing or restoring a backup.
+
+### Bug fixes
+
+- Keep assignments, booking history and consumption statistics for printers and tools outside the restore intact.
+
 ## 0.4.0
 
 ### Features

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.4.0",
+    "version": "0.4.1",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
@@ -10,7 +10,7 @@
       "get": {
         "operationId": "export-spoolman-backup",
         "summary": "Export Spoolman Connect data",
-        "description": "Requires configure_resource on the sink kind. Returns gzip-compressed JSON encoded as base64.",
+        "description": "Requires configure_resource on the sink kind. Exports records for printers visible to the caller. Returns gzip-compressed JSON encoded as base64.",
         "responses": {
           "200": {
             "description": "Portable backup as lossless JSON text.",
@@ -26,7 +26,8 @@
                 }
               }
             }
-          }
+          },
+          "403": {"description": "The caller lacks the required backup permissions."}
         }
       }
     },
@@ -34,7 +35,7 @@
       "post": {
         "operationId": "preview-spoolman-backup",
         "summary": "Preview a Spoolman Connect restore",
-        "description": "Requires configure_resource on the sink kind. Validates the gzip-compressed, base64-encoded backup and returns a restore token.",
+        "description": "Requires configure_resource on the sink kind and operate on every affected printer. Validates the gzip-compressed, base64-encoded backup and returns a restore token.",
         "requestBody": {
           "required": true,
           "content": {
@@ -66,7 +67,8 @@
                 }
               }
             }
-          }
+          },
+          "403": {"description": "The caller lacks the required backup permissions."}
         }
       }
     },
@@ -74,7 +76,7 @@
       "post": {
         "operationId": "restore-spoolman-backup",
         "summary": "Restore Spoolman Connect data",
-        "description": "Requires configure_resource on the sink kind and a current restore preview token.",
+        "description": "Requires configure_resource on the sink kind, operate on every affected printer and a current restore preview token. Replaces only the positions included in the backup.",
         "requestBody": {
           "required": true,
           "content": {
@@ -107,7 +109,8 @@
                 }
               }
             }
-          }
+          },
+          "403": {"description": "The caller lacks the required backup permissions."}
         }
       }
     },

@@ -118,11 +118,11 @@ When opening the connection to Spoolman fails, the extension keeps the unsent de
 
 ## Move data to another Connect Local instance
 
-Open the gear menu and go to **Data backups**. Export a JSON file from the source, set the Spoolman URL on the destination and connect the same printers. Each mapped printer must report the original tool or slot. Keep the same spool IDs in Spoolman. The restore preview lists the saved and destination record counts and pending deductions. Confirm to replace the extension data. A restored unresolved deduction requires manual review, and extrusion counters establish a fresh baseline.
+Open the gear menu and go to **Data backups**. Export a JSON file from the source, set the Spoolman URL on the destination and connect the same printers. An export includes records for printers visible to the signed-in user. To restore, that user needs permission to operate every printer in the backup, and each printer must report the original tool or slot. Keep the same spool IDs in Spoolman. The restore preview lists the saved and destination record counts and pending deductions. Confirm to replace the backed-up positions and portable extension settings. Other positions keep their existing data. Older backups containing records that cannot be matched to an available printer are rejected. A restored unresolved deduction requires manual review, and extrusion counters establish a fresh baseline.
 
 Backups include spool assignments, booking history, statistics and extension preferences. Keep separate backups of the Spoolman inventory and the Connect Local host configuration. Backups can contain print names and printer identifiers. The destination keeps its own Spoolman URL and automatic backup schedule. A backup can contain up to 8 MiB of JSON. Browser transfers additionally require the compressed data to fit within 700 KiB.
 
-Automatic backups are optional and default to every 24 hours with seven copies once enabled. The destination is an existing absolute server path, or the extension data directory if left blank. In Docker, use the path inside a volume mounted into the container. The extension writes to a dedicated `spoolman-connect-backups` subdirectory while Connect Local is running.
+Automatic backups are optional and default to every 24 hours with seven copies once enabled. The extension writes to a dedicated `spoolman-connect-backups` subdirectory inside its data directory while Connect Local is running.
 
 ## Switching from a local installation to the Marketplace
 
@@ -144,7 +144,7 @@ Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL re
 **Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.4.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.4.0.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.4.1 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.4.1.tar.gz -approve
 ```
 
 On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
@@ -153,7 +153,7 @@ For the official Docker image, the example assumes the container is named `prusa
 
 ```sh
 docker cp spoolman-connect-0.3.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.3.0.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.4.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.4.0.tar.gz -approve
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.4.1 -config /config/config.yaml -from /tmp/spoolman-connect-0.4.1.tar.gz -approve
 docker restart prusa_connect
 ```
 

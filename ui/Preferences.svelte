@@ -9,7 +9,7 @@
     statistics_mode:'visible', retry_unconfirmed_bookings:false, log_successful_bookings:true,
     log_unassigned_usage:true, confirm_spool_before_print:true, preflight_material_warning:true,
     preflight_spool_suggestions:true,
-    backup_enabled:false, backup_hours:24, backup_keep:7, backup_folder:'',
+    backup_enabled:false, backup_hours:24, backup_keep:7,
   };
   let form = $state({...defaults});
   let saved = $state(null);
@@ -82,7 +82,7 @@
   function backupError(error) {
     const key = {
       BACKUP_INVALID:'backupInvalid', BACKUP_MATCH:'backupMatch', BACKUP_ENDPOINT:'backupEndpoint',
-      BACKUP_CHANGED:'backupChanged', BACKUP_PRINTING:'backupPrinting',
+      BACKUP_SCOPE:'backupScope', BACKUP_CHANGED:'backupChanged', BACKUP_PRINTING:'backupPrinting',
       BACKUP_LIMIT:'backupTransferLimit',
     }[error.code?.split('/').at(-1)];
     return t(key || 'backupFailed');
@@ -262,7 +262,6 @@
         <div class="columns">
           <label class="stack">{t('backupHours')}<input type="number" min="1" max="720" required bind:value={form.backup_hours} /></label>
           <label class="stack">{t('backupKeep')}<input type="number" min="1" max="100" required bind:value={form.backup_keep} /></label>
-          <label class="stack">{t('backupFolder')}<input type="text" maxlength="1024" placeholder={t('backupFolderDefault')} bind:value={form.backup_folder} /></label>
         </div>
         <p>{t('backupFolderHelp')}</p>
       {/if}

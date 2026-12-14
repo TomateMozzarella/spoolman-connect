@@ -32,7 +32,8 @@ func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
 	const generation = int64(1796799023276543291)
 	pending := assignment{SpoolID: 8, Pending: 25, PendingReason: "offline", Baseline: &reading{MM: 20},
 		Attempt: &debitAttempt{At: time.Now()}, Revision: 5, Version: 7, StatsGeneration: generation,
-		History: []bookedUsage{{SpoolID: 8, Name: "Test.bgcode", MM: 37, State: "confirmed"}},
+		UsageDays: map[string]usageDay{"2026-12-01": {Total: usageTotals{MM: 37}}},
+		History:   []bookedUsage{{SpoolID: 8, Name: "Test.bgcode", MM: 37, State: "confirmed"}},
 	}
 	if err := old.save(key, pending); err != nil {
 		t.Fatal(err)
@@ -79,12 +80,16 @@ func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, preview, err := target.prepareRestore(b, current, []deviceapi.Device{device})
+	targets, _, ok := backupTargets(newSpool, b, []deviceapi.Device{device})
+	if !ok {
+		t.Fatal("backup target could not be matched")
+	}
+	records, preview, err := target.prepareRestore(b, current, targets)
 	if err != nil || preview.Matched != 1 || preview.Pending != 1 || preview.Existing != 1 {
 		t.Fatalf("preview %+v err %v", preview, err)
 	}
 	current.Assignments[targetKey] = backupRecord{State: assignment{Version: 19}}
-	_, changed, err := target.prepareRestore(b, current, []deviceapi.Device{device})
+	_, changed, err := target.prepareRestore(b, current, targets)
 	if err != nil || changed.Token == preview.Token {
 		t.Fatal("changed records accepted the old preview token")
 	}
@@ -98,7 +103,7 @@ func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
 	s := restarted.spool.Load()
 	a, err := s.load(targetKey)
 	if err != nil || a.Baseline != nil || a.Attempt != nil || a.PendingReason != "unconfirmed" || a.Version != 19 ||
-		a.Revision != 10 || a.Pending != 25 || len(a.History) != 1 || s.statsGeneration.Load() != generation ||
+		a.Revision != 10 || a.Pending != 25 || len(a.History) != 1 || s.statsGeneration.Load() != 0 || a.StatsGeneration != 0 || len(a.UsageDays) != 1 ||
 		s.base != "http://new:7912" || restarted.configured.BackupKeep != 4 {
 		t.Fatalf("incorrect restored record: %+v, generation %d, error %v", a, s.statsGeneration.Load(), err)
 	}
@@ -128,13 +133,16 @@ func TestBackupRoutesRequirePermissionAndRejectUnsafeData(t *testing.T) {
 	}
 }
 
-func TestRestorePreservesTargetStatisticsWithoutActiveSource(t *testing.T) {
+func TestRestorePreservesTargetStatisticsGeneration(t *testing.T) {
 	m := &module{}
 	if err := m.configure(context.Background(), settings{URL: "spoolman:7912"}, wirerpc.Grants{Data: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	key := m.spool.Load().statisticsKey()
-	b := backupData{Statistics: map[string]int64{key: 123}}
+	if err := writeJSON(m.spool.Load().directory, key, int64(123)); err != nil {
+		t.Fatal(err)
+	}
+	b := backupData{ActiveStatistics: key, Statistics: map[string]int64{key: 456}}
 	if err := m.activateRestore(b, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -225,5 +233,32 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	}
 	if _, err := root.Stat(names[2]); !os.IsNotExist(err) {
 		t.Fatalf("future backup used the only retention slot: %v", err)
+	}
+}
+
+func TestLegacyBackupFolderCannotRedirectWrites(t *testing.T) {
+	directory, external := t.TempDir(), t.TempDir()
+	cfg := portableSettings(settings{})
+	cfg.BackupEnabled, cfg.BackupFolder = true, external
+	if validPreferences(cfg) {
+		t.Fatal("API accepted a custom backup folder")
+	}
+	if err := writeJSON(directory, preferencesFile, storedPreferences{Values: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	m := &module{}
+	if err := m.configure(t.Context(), settings{URL: "localhost:7912"}, wirerpc.Grants{Data: directory}); err != nil {
+		t.Fatal(err)
+	}
+	if !m.configured.BackupEnabled || m.configured.BackupFolder != "" {
+		t.Fatalf("legacy backup settings not migrated: %+v", m.configured)
+	}
+	root, err := openBackupRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := os.Stat(filepath.Join(external, "spoolman-connect-backups")); !os.IsNotExist(err) {
+		t.Fatalf("legacy target was accessed: %v", err)
 	}
 }

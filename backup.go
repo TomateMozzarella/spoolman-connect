@@ -123,6 +123,9 @@ func (m *module) collectBackup(devices []deviceapi.Device) (backupData, error) {
 	if s := m.spool.Load(); s != nil && !s.invalid {
 		b.ActiveStatistics = s.statisticsKey()
 		for _, d := range devices {
+			if d.Retired {
+				continue
+			}
 			for _, tool := range positionsForBackup(d) {
 				positions[assignmentKey(s, d.ID, tool)] = &backupPosition{Device: d.ID, Name: d.Name, Model: d.Model, Serial: d.Serial, Tool: tool}
 			}
@@ -131,7 +134,7 @@ func (m *module) collectBackup(devices []deviceapi.Device) (backupData, error) {
 	var size int64
 	for _, entry := range entries {
 		name := entry.Name()
-		if !assignmentFilename.MatchString(name) && !statisticsFilename(name) {
+		if positions[name] == nil && name != b.ActiveStatistics {
 			continue
 		}
 		info, err := entry.Info()
@@ -223,8 +226,8 @@ func validBackup(b backupData) bool {
 	return true
 }
 
-func restorePosition(s *spoolman, source *backupPosition, devices []deviceapi.Device) (string, bool) {
-	if s == nil || s.invalid || source == nil {
+func restoreDevice(source *backupPosition, devices []deviceapi.Device) (string, bool) {
+	if source == nil {
 		return "", false
 	}
 	var compatible []string
@@ -233,7 +236,7 @@ func restorePosition(s *spoolman, source *backupPosition, devices []deviceapi.De
 			continue
 		}
 		if device.ID == source.Device && (source.Serial == "" || device.Serial == source.Serial) {
-			return assignmentKey(s, device.ID, source.Tool), true
+			return device.ID, true
 		}
 		if source.Serial != "" && device.Serial == source.Serial && device.Model == source.Model ||
 			source.Serial == "" && source.Name != "" && device.Name == source.Name && device.Model == source.Model {
@@ -243,24 +246,29 @@ func restorePosition(s *spoolman, source *backupPosition, devices []deviceapi.De
 	if len(compatible) != 1 {
 		return "", false
 	}
-	return assignmentKey(s, compatible[0], source.Tool), true
+	return compatible[0], true
 }
 
-func (m *module) prepareRestore(b, current backupData, devices []deviceapi.Device) (map[string]assignment, backupPreview, error) {
-	s := m.spool.Load()
+func (m *module) prepareRestore(b, current backupData, targets map[string]string) (map[string]assignment, backupPreview, error) {
 	preview := backupPreview{Records: len(b.Assignments), Existing: len(current.Assignments)}
 	assignments := make(map[string]assignment, len(b.Assignments))
-	for key, record := range b.Assignments {
-		if mapped, ok := restorePosition(s, record.Position, devices); ok {
-			key = mapped
-			preview.Matched++
-		} else if record.Position != nil {
-			return nil, preview, errors.New("printer or tool unavailable")
-		}
+	sourceKey := b.ActiveStatistics
+	if sourceKey == "" {
+		sourceKey = current.ActiveStatistics
+	}
+	sourceGeneration := b.Statistics[sourceKey]
+	generation := current.Statistics[current.ActiveStatistics]
+	for source, record := range b.Assignments {
+		key := targets[source]
+		preview.Matched++
 		if _, exists := assignments[key]; exists {
 			return nil, preview, errors.New("duplicate target assignment")
 		}
 		a := record.State
+		if a.StatsGeneration != sourceGeneration {
+			a.UsageDays = nil
+		}
+		a.StatsGeneration = generation
 		a.Baseline, a.Attempt = nil, nil
 		a.Assigned, a.LastPrint, a.DialFailures, a.NextAttempt = 0, 0, 0, time.Time{}
 		if a.Pending > 0 {
@@ -270,12 +278,6 @@ func (m *module) prepareRestore(b, current backupData, devices []deviceapi.Devic
 		previous := current.Assignments[key].State
 		a.Version, a.Revision = max(a.Version, previous.Version)+1, max(a.Revision, previous.Revision)+1
 		assignments[key] = a
-	}
-	// Invalidate outstanding forms for records removed by the restore, too.
-	for key, record := range current.Assignments {
-		if _, exists := assignments[key]; !exists {
-			assignments[key] = assignment{Version: record.State.Version + 1, Revision: record.State.Revision + 1}
-		}
 	}
 	data, err := json.Marshal([]any{b, current, m.preferenceVersion, m.dataFolder(), assignments})
 	if err != nil {
@@ -297,7 +299,8 @@ func (m *module) dataBackup(w http.ResponseWriter, r *http.Request) {
 	if !m.backupAccess(w, r) {
 		return
 	}
-	devices, err := m.devices(r.Context(), "")
+	principal := routesapi.PrincipalOf(r)
+	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		backupFailure(w, err, "export_devices")
 		return
@@ -383,18 +386,11 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		codedProblem(w, 400, "BACKUP_INVALID", "Ungültige Spoolman-Connect-Sicherungsdatei.")
 		return
 	}
-	devices, err := m.devices(r.Context(), "")
+	principal := routesapi.PrincipalOf(r)
+	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		backupFailure(w, err, "restore_devices")
 		return
-	}
-	for _, d := range devices {
-		var state string
-		_ = json.Unmarshal(d.State["/state"], &state)
-		if d.Connected && activeJobState(state) {
-			codedProblem(w, 409, "BACKUP_PRINTING", "Warte, bis die laufenden Drucke fertig sind.")
-			return
-		}
 	}
 	m.writes.Lock()
 	defer m.writes.Unlock()
@@ -402,16 +398,36 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		problem(w, 503, "Datenverzeichnis noch nicht verfügbar.")
 		return
 	}
-	if s := m.spool.Load(); s == nil || s.invalid {
+	s := m.spool.Load()
+	if s == nil || s.invalid {
 		codedProblem(w, 409, "BACKUP_ENDPOINT", "Richte zuerst die Spoolman-Adresse ein.")
 		return
 	}
-	current, err := m.collectBackup(devices)
+	targets, affected, ok := backupTargets(s, backup, devices)
+	if !ok {
+		codedProblem(w, 409, "BACKUP_MATCH", "Drucker und Werkzeuge der Sicherung müssen eindeutig zugeordnet werden können.")
+		return
+	}
+	for _, d := range affected {
+		if !m.canOperate(r.Context(), principal, d.ID) {
+			codedProblem(w, 403, "BACKUP_SCOPE", "Für alle betroffenen Drucker ist die Berechtigung zum Bedienen erforderlich.")
+			return
+		}
+	}
+	for _, d := range affected {
+		var state string
+		_ = json.Unmarshal(d.State["/state"], &state)
+		if d.Connected && activeJobState(state) {
+			codedProblem(w, 409, "BACKUP_PRINTING", "Warte, bis die laufenden Drucke fertig sind.")
+			return
+		}
+	}
+	current, err := m.collectBackup(affected)
 	if err != nil {
 		backupFailure(w, err, "restore_current")
 		return
 	}
-	records, preview, err := m.prepareRestore(backup, current, devices)
+	records, preview, err := m.prepareRestore(backup, current, targets)
 	if err != nil {
 		codedProblem(w, 409, "BACKUP_MATCH", "Drucker und Werkzeuge der Sicherung müssen eindeutig zugeordnet werden können.")
 		return
@@ -449,26 +465,13 @@ func (m *module) activateRestore(b backupData, assignments map[string]assignment
 	if err := os.Mkdir(state, 0700); err != nil {
 		return err
 	}
+	if err := copyUntouchedBackupState(filepath.Join(m.dataFolder(), "assignments"), state, assignments); err != nil {
+		return err
+	}
 	for key, a := range assignments {
 		if err := writeJSON(state, key, a); err != nil {
 			return err
 		}
-	}
-	activeKey := m.spool.Load().statisticsKey()
-	for key, generation := range b.Statistics {
-		if key == activeKey {
-			continue
-		}
-		if err := writeJSON(state, key, generation); err != nil {
-			return err
-		}
-	}
-	sourceKey := b.ActiveStatistics
-	if sourceKey == "" {
-		sourceKey = activeKey
-	}
-	if err := writeJSON(state, activeKey, b.Statistics[sourceKey]); err != nil {
-		return err
 	}
 	cfg := b.Preferences
 	current := m.configured
@@ -499,19 +502,11 @@ func backupFailure(w http.ResponseWriter, err error, stage string) {
 func validBackupPreferences(cfg settings) bool {
 	return (cfg.BackupHours == 0 || cfg.BackupHours >= 1 && cfg.BackupHours <= 720) &&
 		(cfg.BackupKeep == 0 || cfg.BackupKeep >= 1 && cfg.BackupKeep <= 100) &&
-		len(cfg.BackupFolder) <= 1024 &&
-		(cfg.BackupFolder == "" || filepath.IsAbs(cfg.BackupFolder) &&
-			filepath.IsLocal(filepath.Base(filepath.Clean(cfg.BackupFolder))) &&
-			!strings.ContainsAny(cfg.BackupFolder, "\x00\r\n") &&
-			!strings.HasPrefix(cfg.BackupFolder, `\\`) && !strings.HasPrefix(cfg.BackupFolder, "//"))
+		cfg.BackupFolder == ""
 }
 
-func openBackupRoot(root, configured string) (*os.Root, error) {
-	parent := root
-	if configured != "" {
-		parent = configured
-	}
-	base, err := os.OpenRoot(parent)
+func openBackupRoot(root string) (*os.Root, error) {
+	base, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
@@ -567,7 +562,7 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 	if keep == 0 {
 		keep = 7
 	}
-	root, err := openBackupRoot(directory, config.BackupFolder)
+	root, err := openBackupRoot(directory)
 	if err != nil {
 		return err
 	}

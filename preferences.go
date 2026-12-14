@@ -54,7 +54,7 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 	cfg := next.Values
 	cfg.URL = m.configured.URL
 	if cfg.BackupEnabled {
-		root, err := openBackupRoot(m.dataDirectory, cfg.BackupFolder)
+		root, err := openBackupRoot(m.dataDirectory)
 		if err == nil {
 			probe, name, createErr := createTempAt(root, ".write-check-")
 			err = createErr
