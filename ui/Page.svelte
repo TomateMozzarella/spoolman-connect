@@ -1,4 +1,5 @@
 <script>
+  import SelectMenu from './select-menu.js';
   import { spoolPos, spoolNeg } from './spool-art.js';
   import { remainingFraction, defaultPickerLayout, groupPickerSpools, matchesSpool, colourGroup, hexColour, toolLabel as formatToolLabel } from './filament.js';
   import { onMount, tick } from 'svelte';
@@ -45,6 +46,8 @@
   let syncOpen = $state(false);
   const favorites = $derived(data.favorites ?? []);
   const pickerLayout = $derived(data.pickerLayout ?? defaultPickerLayout);
+  const printWarningKey = $derived('spoolman-connect:' + host.namespace + ':hide-print-warning');
+  let printWarnings = $state(true);
   const syncStatus = $derived(loading && connection !== 'ready' ? 'syncWaiting' :
     connection === 'ready' && !positionsError ? 'syncCurrent' :
     connection === 'unconfigured' || connection === 'invalid' ? 'syncSetup' : 'syncUnavailable');
@@ -55,6 +58,11 @@
   let selection = $state('');
   let printerChoice = $state('');
   let filters = $state({material:'', color:'', vendor:'', location:''});
+  let filterDialog = $state();
+  let draftFilters = $state({material:'', color:'', vendor:'', location:''});
+  let draftAssignment = $state('');
+  let draftFavorites = $state(false);
+  let filterCount = $derived(Object.values(filters).filter(Boolean).length + Number(!!assignmentFilter) + Number(favoritesOnly));
   let assignmentFilter = $state('');
   let order = $state('id');
   let descending = $state(false);
@@ -62,6 +70,7 @@
   const requestedView = new URLSearchParams(window.location.search).get('tab');
   let view = $state(views.includes(requestedView) ? requestedView : 'overview');
   let settingsDialog = $state();
+  let helpDialog = $state();
   let settingsBusy = $state(false);
   let settingsOpen = $state(false);
   let refreshing = $state(false);
@@ -296,6 +305,31 @@
     spoolPage = 1;
   }
 
+  onMount(() => {
+    try { printWarnings = localStorage.getItem(printWarningKey) !== 'true'; } catch {}
+  });
+
+  function setPrintWarnings(enabled) {
+    printWarnings = enabled;
+    try { localStorage.setItem(printWarningKey, String(!enabled)); } catch {}
+  }
+
+  function openFilters() {
+    draftFilters = {...filters};
+    draftAssignment = assignmentFilter;
+    draftFavorites = favoritesOnly;
+    filterDialog.showModal();
+  }
+
+  function applyFilters(event) {
+    event.preventDefault();
+    filters = {...draftFilters};
+    assignmentFilter = draftAssignment;
+    favoritesOnly = draftFavorites;
+    spoolPage = 1;
+    filterDialog.close();
+  }
+
   async function chooseFor(row, quick = false, scroll = false) {
     quickDevice = quick ? row.device : '';
     selection = keyOf(row);
@@ -404,8 +438,15 @@
 
   async function save(row, spool, resolve = false, book = false, print = '', retry = false) {
     if (saving) return;
-    if (!resolve && !book && row.spool_id && row.printing && row.spool_id !== spool &&
-        !await confirmation.ask(t('confirmSpoolChange'))) return;
+    if (!resolve && !book && row.spool_id !== spool && row.printing) {
+      if (row.switch_needs_pause) {
+        writeError = t('pauseRequired');
+        return;
+      }
+      if (printWarnings && !await confirmation.ask(
+        t(row.spool_id && row.paused ? 'confirmSpoolChange' : 'printAssignmentWarning'),
+        () => setPrintWarnings(false))) return;
+    }
     saving = true;
     writeError = '';
     try {
@@ -486,11 +527,8 @@
 <ConfirmAction {host} bind:this={confirmation} />
 {#snippet pageSize(table, label, size)}
   <label class="page-size">{t(label)}
-    <select aria-label={t(label)} value={size} onchange={(event) => changePageSize(table, Number(event.currentTarget.value))}>
-      {#each pageSizes as option (option)}
-        <option value={option}>{option || t('showAllRows')}</option>
-      {/each}
-    </select>
+    <SelectMenu label={t(label)} value={size} onchange={(next) => changePageSize(table, next)}
+      options={pageSizes.map((option) => ({value:option,label:String(option || t('showAllRows'))}))} />
   </label>
 {/snippet}
 
@@ -511,11 +549,9 @@
     <label class="picker-toggle"><input type="checkbox" role="switch" checked={pickerLayout.recent}
       onchange={(event) => inventory.setPickerLayout({recent:event.currentTarget.checked})} /> {t('pickerShowRecent')}</label>
     <label>{t('pickerFirst')}
-      <select value={pickerLayout.first} disabled={!pickerLayout.favorites || !pickerLayout.recent}
-        onchange={(event) => inventory.setPickerLayout({first:event.currentTarget.value})}>
-        <option value="favorites">{t('favorites')}</option>
-        <option value="recent">{t('lastUsed')}</option>
-      </select>
+      <SelectMenu label={t('pickerFirst')} value={pickerLayout.first} maxWidth="20rem"
+        disabled={!pickerLayout.favorites || !pickerLayout.recent} onchange={(first) => inventory.setPickerLayout({first})}
+        options={[{value:'favorites',label:t('favorites')},{value:'recent',label:t('lastUsed')}]} />
     </label>
   </fieldset>
 {/snippet}
@@ -564,6 +600,7 @@
         </div>
       </div>
       {#if !deviceId}<button type="button" class="settings-trigger" aria-label={t('view_settings')} title={t('view_settings')} onclick={openSettings}>⚙</button>{/if}
+      <button type="button" class="help-trigger" aria-label={t('helpAbout')} title={t('helpAbout')} onclick={() => helpDialog.showModal()}>?</button>
     </div>
   </header>
   {#if !deviceId}
@@ -602,11 +639,8 @@
       <h2>{t('assignments')}</h2>
       {#if printers.length > 1}
         <label>{t('printer')}
-          <select class="printer-select" value={activeTools[0]?.device} onchange={(event) => selectPrinter(event.currentTarget.value)} disabled={saving}>
-            {#each printers as group (group[0].device)}
-              <option value={group[0].device}>{group[0].name || group[0].device}</option>
-            {/each}
-          </select>
+          <SelectMenu label={t('printer')} value={activeTools[0]?.device} onchange={selectPrinter} disabled={saving} fit
+            options={printers.map(([printer]) => ({value:printer.device,label:printer.name || printer.device}))} />
         </label>
       {/if}
     </div>
@@ -620,6 +654,9 @@
           <div class="printer-heading">
             <img src={printerArt(printer)} alt="" width="76" height="76" />
             <h3>{printer.name || printer.device}</h3>
+            {#if printer.printing}
+              <span class="print-state" role="status">{t(printer.paused ? 'printerPaused' : 'printerPrinting')}</span>
+            {/if}
             {#if tools.filter((tool) => tool.tool).length > 1}
               <button type="button" disabled={!firstFree || saving || positionsError || connection !== 'ready'}
                 onclick={() => firstFree && chooseFor(firstFree, true)}>{t('quickAssign')}</button>
@@ -687,11 +724,8 @@
           <input type="search" placeholder={t('historySearch')} bind:value={historySearch} oninput={() => historyPage = 1} />
         </label>
         <label>{t('historyStatus')}
-          <select aria-label={t('historyStatus')} bind:value={historyFilter} onchange={() => historyPage = 1}>
-            {#each historyFilters as filter (filter)}
-              <option value={filter}>{t(filter === 'recentBookings' ? 'bookedFilter' : filter)}</option>
-            {/each}
-          </select>
+          <SelectMenu label={t('historyStatus')} bind:value={historyFilter} onchange={() => historyPage = 1} height="2.65rem"
+            options={historyFilters.map((filter) => ({value:filter,label:t(filter === 'recentBookings' ? 'bookedFilter' : filter)}))} />
         </label>
       </div>
       {#if historyRows.length}
@@ -749,38 +783,34 @@
         <div><h2>{t('inventory')}</h2><span class="muted">{spools.length} {t('reels')}</span></div>
         {#if targets.length}
           <label class="target">{t('target')}
-            <select value={target ? keyOf(target) : ''} onchange={(event) => selectTarget(event.currentTarget.value)} disabled={saving}>
-              {#if !target}<option value="" disabled>{t('selectTarget')}</option>{/if}
-              {#each targets as row (keyOf(row))}
-                <option value={keyOf(row)}>{row.name || row.device} · {toolLabel(row.tool)}</option>
-              {/each}
-            </select>
+            <SelectMenu label={t('target')} value={target ? keyOf(target) : ''} placeholder={t('selectTarget')} fit
+              onchange={selectTarget} disabled={saving}
+              options={targets.map((row) => ({value:keyOf(row),label:(row.name || row.device) + ' · ' + toolLabel(row.tool)}))} />
           </label>
         {/if}
       </div>
-      <div class="filters">
+      <div class="filters inventory-filters">
         <label>{t('search')}<input type="search" placeholder={t('search')} bind:value={search} oninput={() => spoolPage = 1} /></label>
+        <button type="button" class="filter-trigger" aria-label={t('filterSpools') + (filterCount ? ' (' + filterCount + ')' : '')} onclick={openFilters}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z" /></svg>
+          {#if filterCount}<span>{filterCount}</span>{/if}
+        </button>
+        <div class="desktop-filters">
         {#each filterOptions as filter (filter.key)}
           <label>{t(filter.key)}
-            <select bind:value={filters[filter.key]} onchange={() => spoolPage = 1}>
-              <option value="">{t('all')}</option>
-              {#each filter.options as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
+            <SelectMenu label={t(filter.key)} bind:value={filters[filter.key]} onchange={() => spoolPage = 1} height="2.65rem"
+              options={[{value:'',label:t('all')}, ...filter.options]} />
           </label>
         {/each}
         <label>{t('spoolAction')}
-          <select bind:value={assignmentFilter} onchange={() => spoolPage = 1} disabled={positionsError}>
-            <option value="">{t('all')}</option>
-            <option value="assigned">{t('assigned')}</option>
-            <option value="unassigned">{t('notAssigned')}</option>
-          </select>
+          <SelectMenu label={t('spoolAction')} bind:value={assignmentFilter} onchange={() => spoolPage = 1} disabled={positionsError}
+            height="2.65rem" options={[{value:'',label:t('all')},{value:'assigned',label:t('assigned')},{value:'unassigned',label:t('notAssigned')}]} />
         </label>
         <button type="button" aria-pressed={favoritesOnly} onclick={() => { favoritesOnly = !favoritesOnly; spoolPage = 1; }}>★ {t('favorites')}</button>
         {#if favoritesOnly || search || assignmentFilter || Object.values(filters).some(Boolean)}
           <button type="button" onclick={() => { search = ''; assignmentFilter = ''; favoritesOnly = false; filters = {material:'', color:'', vendor:'', location:''}; spoolPage = 1; }}>{t('resetFilters')}</button>
         {/if}
+        </div>
       </div>
       {#if writeError}<p class="inventory-error" role="alert">{writeError}</p>{/if}
       {#if filtered.length}
@@ -818,22 +848,20 @@
           </table>
         </div>
         <div class="inventory-mobile">
-          <label>{t('sortBy')} <select value={order + ':' + descending} onchange={(event) => {
-            const [column, direction] = event.currentTarget.value.split(':');
+          <label>{t('sortBy')} <SelectMenu label={t('sortBy')} value={order + ':' + descending} onchange={(next) => {
+            const [column, direction] = next.split(':');
             order = column; descending = direction === 'true'; spoolPage = 1;
-          }}>
-            {#each ['id','name','material','vendor','weight','location','lastUsed'] as column}
-              <option value={column + ':false'}>{t(column)} ↑</option>
-              <option value={column + ':true'}>{t(column)} ↓</option>
-            {/each}
-          </select></label>
+          }} options={['id','name','material','vendor','weight','location','lastUsed'].flatMap((column) => [
+            {value:column + ':false',label:t(column) + ' ↑'},
+            {value:column + ':true',label:t(column) + ' ↓'},
+          ])} /></label>
           {#each pageRows(filtered, currentSpoolPage, spoolPageSize) as spool (spool.id)}
             <article>
               <header><button type="button" class="filament-link" onclick={() => showDetails(spool)}><span class="swatch" style:background={color(spool)}></span>{spool.filament.name} · #{spool.id}</button>{@render favoriteButton(spool)}</header>
               <span class="muted">{[spool.filament.material, spool.filament.vendor?.name].filter(Boolean).join(' · ') || '—'}</span>
               {@render fillLevel(spool)}
               <dl><div><dt>{t('location')}</dt><dd>{spool.location || '—'}</dd></div><div><dt>{t('lastUsed')}</dt><dd>{lastUsed(spool)}</dd></div></dl>
-              <footer><span>{placementLabel(spool)}</span><button type="button" disabled={!target || target.spool_id === spool.id || saving || positionsError || connection !== 'ready'}
+              <footer><span>{placementLabel(spool)}</span><button type="button" disabled={!target || target.switch_needs_pause || target.spool_id === spool.id || saving || positionsError || connection !== 'ready'}
                 onclick={() => target && save(target, spool.id)}>{t(target?.spool_id === spool.id ? 'assigned' : 'assign')}</button></footer>
             </article>
           {/each}
@@ -844,6 +872,32 @@
       {/if}
     {/if}
   {/if}
+  <dialog class="filter-dialog" bind:this={filterDialog} aria-label={t('filterSpools')} onpointerdown={dismissOnBackdrop}>
+    <div class="filter-dialog-head">
+      <h2>{t('filterSpools')}</h2>
+      <button type="button" class="favorite filter-favorite" aria-label={t('favorites')} title={t('favorites')}
+        aria-pressed={draftFavorites} onclick={() => draftFavorites = !draftFavorites}>
+        {@render favoriteIcon()}
+      </button>
+    </div>
+    <form onsubmit={applyFilters}>
+      {#each filterOptions as filter (filter.key)}
+        <label>{t(filter.key)}
+          <SelectMenu label={t(filter.key)} bind:value={draftFilters[filter.key]}
+            options={[{value:'',label:t('all')}, ...filter.options]} />
+        </label>
+      {/each}
+      <label>{t('spoolAction')}
+        <SelectMenu label={t('spoolAction')} bind:value={draftAssignment} disabled={positionsError}
+          options={[{value:'',label:t('all')},{value:'assigned',label:t('assigned')},{value:'unassigned',label:t('notAssigned')}]} />
+      </label>
+      <button class="filter-reset" type="button" onclick={() => { draftFilters = {material:'', color:'', vendor:'', location:''}; draftAssignment = ''; draftFavorites = false; }}>{t('resetFilters')}</button>
+      <div class="filter-actions">
+        <button type="button" onclick={() => filterDialog.close()}>{t('cancel')}</button>
+        <button class="primary" type="submit">{t('applyFilters')}</button>
+      </div>
+    </form>
+  </dialog>
   <dialog class="settings-dialog" bind:this={settingsDialog} aria-label={t('view_settings')}
     onpointerdown={(event) => { if (!settingsBusy) dismissOnBackdrop(event); }}
     oncancel={(event) => { if (settingsBusy) event.preventDefault(); }}
@@ -852,7 +906,22 @@
       <h2>{t('view_settings')}</h2>
       <form method="dialog"><button type="submit" disabled={settingsBusy}>{t('close')}</button></form>
     </div>
-    {#if settingsOpen}<Preferences {host} {inventory} {tablePreferences} bind:busy={settingsBusy} />{/if}
+    {#if settingsOpen}<Preferences {host} {inventory} {tablePreferences} {printWarnings} {setPrintWarnings} bind:busy={settingsBusy} />{/if}
+  </dialog>
+  <dialog class="help-dialog" bind:this={helpDialog} aria-label={t('helpAbout')} onpointerdown={dismissOnBackdrop}>
+    <div class="dialog-heading">
+      <h2>{t('helpAbout')}</h2>
+      <form method="dialog"><button type="submit">{t('close')}</button></form>
+    </div>
+    <p class="help-identity"><strong>Spoolman Connect</strong>{#if data.installedVersion} <small>v{data.installedVersion}</small>{/if}</p>
+    <nav class="help-links" aria-label={t('helpAbout')}>
+      {#each [['helpProject',''], ['helpChangelog','/blob/main/CHANGELOG.md'], ['helpUpdates','/releases/latest'], ['helpDocumentation','/blob/main/README.md']] as [label, path] (label)}
+        <a href={'https://github.com/TomateMozzarella/spoolman-connect' + path} target="_blank" rel="noopener noreferrer">{t(label)} <span aria-hidden="true">↗</span></a>
+      {/each}
+    </nav>
+    {#each [['helpAssignTitle','helpAssignText'], ['preflightTitle','helpPrintText'], ['backupTitle','helpBackupText']] as [title, body] (title)}
+      <details><summary>{t(title)}</summary><p>{t(body)}</p></details>
+    {/each}
   </dialog>
   <dialog bind:this={bookingDialog} aria-label={t(bookingRow?.pending_mm > 0 ? 'pendingTitle' : 'openUsage')} onpointerdown={dismissOnBackdrop}>
     <div class="dialog-heading">
@@ -908,12 +977,13 @@
             {#if confirming === bookingKey}
               <div class="usage-form">
                 <label>{t('bookingSpool')}
-                  <select bind:value={bookingSpool}>
-                    <option value={0}>{t('chooseSpool')}</option>
-                    {#each spools as spool (spool.id)}
-                      <option value={spool.id}>#{spool.id} · {spool.filament.name}{spool.filament.material ? ' · ' + spool.filament.material : ''}</option>
-                    {/each}
-                  </select>
+                  <SelectMenu label={t('bookingSpool')} bind:value={bookingSpool} options={[
+                    {value:0,label:t('chooseSpool')},
+                    ...spools.map((spool) => ({
+                      value:spool.id,
+                      label:'#' + spool.id + ' · ' + [spool.filament.name,spool.filament.material].filter(Boolean).join(' · '),
+                    })),
+                  ]} />
                 </label>
                 <button type="button" disabled={saving || !bookingSpool || connection !== 'ready'}
                   onclick={() => save(bookingRow, bookingSpool, false, true, print)}>{t('bookUsage')}</button>
@@ -938,7 +1008,12 @@
         <div class="actions">
           {@render favoriteButton(detail)}
           {#if canEdit}
-            <button type="button" disabled={editingSpool || !(detail.initial_weight > 0) || connection !== 'ready'} onclick={adjustWeight}>{t('adjustWeight')}</button>
+            <button type="button" class="weight-trigger" aria-label={t('adjustWeight')} title={t('adjustWeight')}
+              disabled={editingSpool || !(detail.initial_weight > 0) || connection !== 'ready'} onclick={adjustWeight}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 11a4 4 0 0 1 8 0m-4 0 2-2" />
+              </svg>
+            </button>
           {/if}
           <button type="button" disabled={editingSpool} aria-label={t('close')} onclick={() => details.close()}>✕</button>
         </div>
@@ -1021,16 +1096,11 @@
       <div class="picker-filters">
         {#each [{key:'material', value:pickerMaterial}, {key:'color', value:pickerColor}, {key:'vendor', value:pickerVendor}] as filter (filter.key)}
           <label>{t(filter.key)}
-            <select value={filter.value} disabled={saving} onchange={(event) => {
-              if (filter.key === 'material') pickerMaterial = event.currentTarget.value;
-              else if (filter.key === 'color') pickerColor = event.currentTarget.value;
-              else pickerVendor = event.currentTarget.value;
-            }}>
-              <option value="">{t('all')}</option>
-              {#each (filterOptions.find((entry) => entry.key === filter.key)?.options ?? []) as option}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
+            <SelectMenu label={t(filter.key)} value={filter.value} disabled={saving} height="2.45rem" onchange={(next) => {
+              if (filter.key === 'material') pickerMaterial = next;
+              else if (filter.key === 'color') pickerColor = next;
+              else pickerVendor = next;
+            }} options={[{value:'',label:t('all')}, ...(filterOptions.find((entry) => entry.key === filter.key)?.options ?? [])]} />
           </label>
         {/each}
         {#if pickerLayout.favorites}
@@ -1088,10 +1158,14 @@
 {#snippet favoriteButton(spool)}
   <button type="button" class="favorite" aria-label={t('favoriteSpool') + ' #' + spool.id}
     aria-pressed={favorites.includes(spool.id)} onclick={() => inventory.toggleFavorite(spool.id)}>
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.2-5.6-2.9-5.6 2.9 1-6.2-4.5-4.4 6.3-.9Z" />
-    </svg>
+    {@render favoriteIcon()}
   </button>
+{/snippet}
+
+{#snippet favoriteIcon()}
+  <svg class="favorite-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d="m12 2.8 2.8 5.7 6.3.9-4.5 4.4 1 6.2-5.6-2.9-5.6 2.9 1-6.2-4.5-4.4 6.3-.9Z" />
+  </svg>
 {/snippet}
 
 {#snippet fillLevel(spool)}
@@ -1124,7 +1198,7 @@
   h2 { font-size: 1.05rem; font-weight: 650; margin: 0 0 .45rem; }
   h3 { font-size: .95rem; margin: 0; font-weight: 650; }
   h4 { font-size: .9rem; margin: 0; font-weight: 600; }
-  .notice, article, .table-scroll { background: var(--surface, transparent); border: 1px solid var(--border, #777); border-radius: .55rem; }
+  .notice, article, .table-scroll { background: var(--surface, transparent); border: 1px solid var(--border, #777); border-radius: .75rem; }
   .notice { max-width: 42rem; padding: 1.35rem; border-inline-start: .24rem solid var(--primary, #e85d28); }
   .notice p { margin: 0 0 1rem; }
   .initial-load { max-width: none; }
@@ -1137,7 +1211,7 @@
   .cards.compact .spool-art { height: 3.45rem; width: 4.75rem; }
   .cards.compact .card-actions button { font-size: .85rem; padding: .3rem .5rem; }
   .printers { display: grid; gap: .95rem; }
-  .printer { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .9rem; min-width: 0; border: 1px solid var(--border, #777); border-radius: .65rem; padding: .8rem; scroll-snap-align: start; }
+  .printer { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .9rem; min-width: 0; border: 1px solid var(--border, #777); border-radius: .85rem; padding: .8rem; scroll-snap-align: start; }
   .printer-heading { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
   .printer-heading { flex-direction: column; justify-content: center; align-items: center; align-self: center; text-align: center; padding: .55rem; }
   .printer-heading button { width: 100%; }
@@ -1158,17 +1232,35 @@
   .tool-action-row > button { flex:1 1 0; min-width:0; min-height:2.55rem; overflow-wrap:anywhere; }
   .available { border-inline-start: .2rem solid #368463; }
   label { display: grid; gap: .3rem; font-size: .85rem; }
-  button, select, input, .action { font: inherit; color: var(--foreground, inherit); background: var(--background, transparent); border: 1px solid var(--border, #777); border-radius: .3rem; padding: .45rem .65rem; }
+  button, input, .action { font: inherit; color: var(--foreground, inherit); background: var(--background, transparent); border: 1px solid var(--border, #777); border-radius: .5rem; padding: .45rem .65rem; }
   button, .action { cursor: pointer; display: inline-block; text-decoration: none; font-weight: 600; }
-  button:disabled, select:disabled { opacity: .65; cursor: default; }
-  :is(button, select, input, a):focus-visible { outline: 2px solid var(--ring, #e85d28); outline-offset: 2px; }
+  button:disabled { opacity: .65; cursor: default; }
+  :is(button, input, a):focus-visible { outline: 2px solid var(--ring, #e85d28); outline-offset: 2px; }
   .primary { color: var(--primary-foreground, #151515); background: var(--primary, #ff6b35); }
-  select { width: 100%; min-width: 0; }
   .inventory-header { margin: 1.65rem 0 .7rem; }
   .filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-bottom: .8rem; }
   .filters label { min-width: 7.5rem; max-width: 100%; }
   .filters input { width: min(100%, 17rem); }
-  .filters :is(input, select, button) { box-sizing: border-box; height: 2.65rem; line-height: 1.2; font-size: .875rem; }
+  .desktop-filters { display:contents; }
+  .filter-trigger { display:none; }
+  .filter-trigger svg,.weight-trigger svg { width:1.2rem; height:1.2rem; display:block; }
+  .filter-dialog form { display:grid; gap:.7rem; }
+  .filter-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
+  .filter-actions button { min-height:2.75rem; white-space:normal; overflow-wrap:anywhere; }
+  button.filter-reset { justify-self:start; border:0; background:transparent; color:inherit; text-decoration:underline; }
+  .filter-dialog-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin-bottom:.8rem; }
+  .filter-dialog-head h2 { margin:0; }
+  button.filter-favorite { width:2.75rem; min-height:2.75rem; flex:none; }
+  .help-identity { display:flex; align-items:baseline; gap:.6rem; }
+  .help-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; margin:.9rem 0; }
+  .help-links a { display:flex; justify-content:space-between; align-items:center; gap:.5rem; padding:.65rem; color:inherit; overflow-wrap:anywhere;
+    text-decoration:none; border:1px solid var(--border,#777); border-radius:.4rem; }
+  .help-links a:hover { border-color:var(--primary,#ef7c45); }
+  .help-dialog details { border-top:1px solid var(--border,#777); padding:.75rem 0; }
+  .help-dialog summary { cursor:pointer; font-weight:600; }
+  .print-state { width:fit-content; color:var(--foreground,inherit); background:var(--muted,transparent);
+    border:1px solid var(--primary,#ef7c45); padding:.3rem .6rem; border-radius:.4rem; font-size:.8rem; }
+  .filters :is(input, button) { box-sizing: border-box; height: 2.65rem; line-height: 1.2; font-size: .875rem; }
   .column-sort { padding: 0; border: 0; background: transparent; white-space: nowrap; }
   .card-actions { position: relative; display: grid; gap: .4rem; }
   .card-actions button { width: 100%; }
@@ -1199,7 +1291,7 @@
   :global([data-spoolman-dashboard]), :global([data-spoolman-dashboard] *),
   :global(:where(html,body,main,div,section):has([data-spoolman-dashboard])) { scrollbar-width:none; }
   header .actions > button { box-sizing:border-box; height:2.5rem; line-height:1; }
-  .settings-trigger { width:2.5rem; font-size:1.15rem; }
+  .settings-trigger,.help-trigger { width:2.5rem; font-size:1.15rem; }
   .page-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem .65rem; }
   .installed-version { font-size:.8rem; opacity:.65; white-space:nowrap; }
   .version-update { color:#f47e45; font-size:.8rem; text-decoration:none; padding:.3rem .5rem; border:1px solid currentColor; border-radius:.35rem; }
@@ -1237,7 +1329,6 @@
   .usage-length { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .usage-form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-top: .65rem; }
   .usage-form label { display: grid; gap: .25rem; flex: 1; min-width: min(100%, 12rem); }
-  .usage-form select { min-width: 0; width: 100%; }
   @media (max-width: 520px) { .usage-row { grid-template-columns: minmax(0, 1fr) auto; } .usage-row button { justify-self: start; } }
   .dialog-heading p { margin: 0; }
   .dialog-heading h2 { font-size: 1.45rem; margin: .2rem 0 0; }
@@ -1286,13 +1377,13 @@
   button.favorite { border:0; background:transparent; padding:.23rem .4rem; font-size:1.2rem; min-width:2rem; color:var(--muted-foreground,inherit); line-height:1.25; }
   button.favorite { display:inline-grid; place-items:center; box-shadow:none; }
   button.favorite::before, button.favorite::after { content:none; }
-  .favorite svg { width:1.15rem; height:1.15rem; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; }
-  .favorite[aria-pressed="true"] svg { fill:currentColor; }
+  .favorite-icon { width:1.15rem; height:1.15rem; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round; }
+  [aria-pressed="true"] > .favorite-icon { fill:currentColor; color:#f47e45; }
   button.favorite:hover { color:#f47e45; }
   button[aria-pressed="true"] { border-color:#f47e45; }
   .favorite[aria-pressed="true"] { color:#f47e45; }
   .workspace { container-type:inline-size; }
-  .inventory-desktop { border:1px solid var(--border,#777); border-radius:.55rem; background:var(--surface,transparent); }
+  .inventory-desktop { border:1px solid var(--border,#777); border-radius:.75rem; background:var(--surface,transparent); }
   .inventory-table { min-width:0; }
   .inventory-table .favorite-cell { width:2.4rem; padding-inline:.2rem; text-align:center; }
   .inventory-table th:nth-child(2) { width:7%; }
@@ -1307,8 +1398,8 @@
   .inventory-table :is(th,td,button) { white-space:normal; overflow-wrap:anywhere; }
   .inventory-table :is(th,td) { padding-inline:clamp(.3rem,.75vw,.8rem); }
   .inventory-table .filament-cell { padding:0; }
-  .inventory-desktop th:first-child { border-start-start-radius:.5rem; }
-  .inventory-desktop th:last-child { border-start-end-radius:.5rem; }
+  .inventory-desktop th:first-child { border-start-start-radius:.7rem; }
+  .inventory-desktop th:last-child { border-start-end-radius:.7rem; }
   .fill-level { display:grid; width:100%; min-width:0; gap:.3rem; font-variant-numeric:tabular-nums; }
   .fill-level progress { width:100%; height:.37rem; border:0; border-radius:.5rem; overflow:hidden; accent-color:var(--spool-color); }
   .fill-level progress::-webkit-progress-bar { background:var(--border,#666); }
@@ -1321,7 +1412,7 @@
   .spool-picker .actions small { margin-inline-end:auto; }
   .picker-filters { display:flex; align-items:end; flex-wrap:wrap; gap:.5rem; margin:.55rem 0; }
   .picker-filters label { flex:1 1 6rem; }
-  .picker-filters :is(select,button) { box-sizing:border-box; height:2.45rem; font-size:.875rem; line-height:1.2; }
+  .picker-filters button { box-sizing:border-box; height:2.45rem; font-size:.875rem; line-height:1.2; }
   .picker-results { display:grid; gap:.4rem; align-content:start; height:clamp(8rem, 33dvh, 20rem); overflow:auto; scrollbar-width:none; padding:.15rem; margin-bottom:.75rem; }
   .picker-preferences .picker-toggle { display:flex; flex-direction:row-reverse; justify-content:space-between; align-items:center;
     gap:.85rem; min-height:2.55rem; padding:.25rem .4rem; border-radius:.35rem; }
@@ -1332,7 +1423,6 @@
     inset-inline-start:.18rem; border-radius:50%; background:var(--foreground,#eee); }
   .picker-toggle input:checked { background:#f47e45; border-color:#f47e45; }
   .picker-toggle input:checked::before { inset-inline-start:1.05rem; background:#211008; }
-  .picker-preferences select { width:min(100%,20rem); }
   .picker-results h3 { font-size:.8rem; color:var(--muted-foreground,inherit); margin:.35rem 0 .05rem; }
   .inventory-mobile { display:none; }
   .spool-details { width:min(65rem,calc(100% - 1.5rem)); padding:clamp(1rem,2.1vw,1.9rem); }
@@ -1374,6 +1464,11 @@
   .weight-field input:focus { outline:1px solid var(--ring,#ef7c45); outline-offset:-1px; border-color:var(--ring,#ef7c45); }
   .weight-dialog .actions { justify-content:flex-end; gap:.5rem; margin-top:.3rem; }
   @container (max-width: 46rem) {
+    .inventory-filters { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; }
+    .inventory-filters label { min-width:0; }
+    .inventory-filters input { width:100%; }
+    .desktop-filters { display:none; }
+    .filter-trigger { display:flex; align-items:center; gap:.35rem; }
     .inventory-desktop { display:none; }
     .inventory-mobile { display:grid; gap:.6rem; }
     .inventory-mobile article { padding:.75rem; display:grid; gap:.5rem; }
@@ -1381,6 +1476,11 @@
     .inventory-mobile .filament-link { width:auto; padding:.35rem 0; white-space:normal; overflow-wrap:anywhere; }
     .inventory-mobile .favorite { min-width:2.55rem; min-height:2.55rem; }
     .inventory-mobile article footer { display:flex; justify-content:space-between; align-items:center; margin:0; gap:.5rem; }
+  }
+  .tool-weight,.inventory-desktop td:has(.fill-level),.inventory-mobile .fill-level { container-type:inline-size; }
+  @container (max-width: 10rem) {
+    .tool-weight .fill-level :is(progress,small),.inventory-desktop .fill-level :is(progress,small) { display:none; }
+    .inventory-mobile .fill-level :is(progress,small) { display:none; }
   }
   @media(max-width:760px) {
     .detail-columns { grid-template-columns:minmax(0,1fr); gap:1rem; }

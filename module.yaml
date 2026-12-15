@@ -2,16 +2,18 @@ name: spoolman-connect
 title: Spoolman Connect
 summary: See what's loaded on printer tools, MMU slots, and INDX positions, check filament before printing, and manage Spoolman stock and usage from Prusa Connect Local.
 kind: sink
-version: 0.4.1
+version: 0.5.0
 license: MIT
 contract_major: 1
 needs:
   data: true
+  memory_mib: 512
 require:
   core: ">=0.1.0-beta.2"
   core-device.list: "*"
   core-device.get: "*"
   core-access.check: "*"
+  core-bus.subscribe: "*"
 openapi: openapi.json
 platforms:
   - linux_amd64

@@ -68,7 +68,9 @@ func copyUntouchedBackupState(source, target string, restored map[string]assignm
 	for _, entry := range entries {
 		name := entry.Name()
 		key := name
-		if !assignmentFilename.MatchString(name) && !statisticsFilename(name) {
+		if usageFileName.MatchString(name) {
+			key = name[:64] + ".json"
+		} else if !assignmentFilename.MatchString(name) && !statisticsFilename(name) {
 			continue
 		}
 		if _, replaced := restored[key]; replaced {

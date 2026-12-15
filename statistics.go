@@ -85,7 +85,7 @@ func statisticsCutoff(now time.Time, retention int) string {
 }
 
 func (s *spoolman) statisticsKey() string {
-	return fmt.Sprintf("statistics-%x.json", sha256.Sum256([]byte(s.base)))
+	return fmt.Sprintf("statistics-%x.json", sha256.Sum256([]byte(s.seed())))
 }
 
 func (s *spoolman) loadStatisticsGeneration() error {
@@ -132,31 +132,61 @@ func (a *assignment) addUsageDay(now time.Time, profile filamentProfile, retenti
 	a.UsageDays = days
 }
 
+type printerUsage struct {
+	ID   string              `json:"id"`
+	Name string              `json:"name"`
+	Days map[string]usageDay `json:"days"`
+}
+
 func (m *module) usageStatistics(w http.ResponseWriter, r *http.Request) {
+	m.writeUsageStatistics(w, r, false)
+}
+
+func (m *module) printerUsageStatistics(w http.ResponseWriter, r *http.Request) {
+	m.writeUsageStatistics(w, r, true)
+}
+
+func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, grouped bool) {
 	principal := routesapi.PrincipalOf(r)
 	if principal == "" {
-		problem(w, http.StatusForbidden, "Für die Verbrauchsstatistik ist eine Anmeldung erforderlich.")
+		problem(w, http.StatusForbidden, "Sign-in is required to view usage statistics.")
 		return
 	}
 	result := make(map[string]usageDay)
+	printers := []printerUsage{}
+	respond := func() {
+		if grouped {
+			jsonResponse(w, struct {
+				Total    map[string]usageDay `json:"total"`
+				Printers []printerUsage      `json:"printers"`
+			}{result, printers})
+		} else {
+			jsonResponse(w, result)
+		}
+	}
 	s := m.spool.Load()
 	if s == nil || s.invalid || s.statsMode != "" {
-		jsonResponse(w, result)
+		respond()
 		return
 	}
 	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		logFailure("device_list_failed", err, "source=statistics")
-		problem(w, 503, "Drucker konnten nicht geladen werden.")
+		problem(w, 503, "The printers could not be loaded.")
 		return
 	}
 	cutoff := statisticsCutoff(time.Now(), s.statsRetention)
 	generation := s.statsGeneration.Load()
 	for _, d := range devices {
+		var days map[string]usageDay
+		if grouped {
+			days = make(map[string]usageDay)
+			printers = append(printers, printerUsage{d.ID, d.Name, days})
+		}
 		for _, tool := range positions(d) {
 			a, err := s.load(assignmentKey(s, d.ID, string(tool.ID)))
 			if err != nil {
-				problem(w, 503, "Verbrauchsstatistik konnte nicht geladen werden.")
+				problem(w, 503, "Usage statistics could not be loaded.")
 				return
 			}
 			if a.StatsGeneration != generation {
@@ -167,28 +197,31 @@ func (m *module) usageStatistics(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				result[date] = result[date].plus(usage)
+				if grouped {
+					days[date] = days[date].plus(usage)
+				}
 			}
 		}
 	}
-	jsonResponse(w, result)
+	respond()
 }
 
 func (m *module) resetUsageStatistics(w http.ResponseWriter, r *http.Request) {
 	if !m.canEditInventory(r) {
-		problem(w, http.StatusForbidden, "Für das Zurücksetzen fehlt die Berechtigung.")
+		problem(w, http.StatusForbidden, "Permission to reset usage statistics is required.")
 		return
 	}
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	s := m.spool.Load()
 	if s == nil || s.invalid {
-		problem(w, http.StatusConflict, "Spoolman ist nicht konfiguriert.")
+		problem(w, http.StatusConflict, "Spoolman is not configured.")
 		return
 	}
 	generation := max(time.Now().UnixNano(), s.statsGeneration.Load()+1)
 	if err := writeJSON(s.directory, s.statisticsKey(), generation); err != nil {
 		logFailure("statistics_failed", err, "stage=reset")
-		problem(w, http.StatusServiceUnavailable, "Die Statistik konnte nicht zurückgesetzt werden.")
+		problem(w, http.StatusServiceUnavailable, "Usage statistics could not be reset.")
 		return
 	}
 	s.statsGeneration.Store(generation)

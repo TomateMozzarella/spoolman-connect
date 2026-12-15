@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -11,22 +11,28 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
+	"github.com/tomatemozzarella/spoolman-connect/internal/backuptransfer"
+	"github.com/tomatemozzarella/spoolman-connect/internal/jsonstore"
 )
 
-const backupLimit = 8 << 20
-const backupTransferLimit = 700 << 10
+const backupLimit = 64 << 20
+const backupCompressedLimit = backupLimit + 1<<20
 const activeDataFile = "active-data.json"
 
+var errBackupLimit = errors.New("backup exceeds size limit")
 var assignmentFilename = regexp.MustCompile(`^[a-f0-9]{64}\.json$`)
 var restoreDirectory = regexp.MustCompile(`^restore-[0-9]+$`)
 var automaticBackupName = regexp.MustCompile(`^spoolman-connect-\d{8}T\d{6}\.\d{9}Z\.json$`)
@@ -54,8 +60,16 @@ type backupData struct {
 }
 
 type backupRequest struct {
-	Data  string `json:"data"`
-	Token string `json:"token,omitempty"`
+	Data   string `json:"data"`
+	Upload string `json:"upload,omitempty"`
+	Token  string `json:"token,omitempty"`
+}
+
+type backupPart struct {
+	Transfer string `json:"transfer,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	Size     int    `json:"size,omitempty"`
+	Offset   int    `json:"offset,omitempty"`
 }
 
 type backupPreview struct {
@@ -146,22 +160,26 @@ func (m *module) collectBackup(devices []deviceapi.Device) (backupData, error) {
 		}
 		size += info.Size()
 		if size > backupLimit {
-			return b, errors.New("backup exceeds size limit")
-		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return b, err
+			return b, errBackupLimit
 		}
 		if statisticsFilename(name) {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				return b, err
+			}
 			var generation int64
 			if err := json.Unmarshal(data, &generation); err != nil {
 				return b, err
 			}
 			b.Statistics[name] = generation
 		} else {
-			var a assignment
-			if err := json.Unmarshal(data, &a); err != nil {
+			a, bytesRead, err := readAssignment(dir, name, backupLimit-size+info.Size())
+			if err != nil {
 				return b, err
+			}
+			size += bytesRead - info.Size()
+			if size > backupLimit {
+				return b, errBackupLimit
 			}
 			b.Assignments[name] = backupRecord{Position: positions[name], State: a}
 		}
@@ -190,6 +208,7 @@ func validBackup(b backupData) bool {
 	for key, record := range b.Assignments {
 		a := record.State
 		if !assignmentFilename.MatchString(key) || a.Pending < 0 || a.Unassigned < 0 ||
+			(a.SchemaVersion != 0 && a.SchemaVersion != dataSchemaVersion) ||
 			a.SpoolID < 0 || a.PendingSpool < 0 || (a.Pending > 0 && a.debitSpool() <= 0) ||
 			a.Version >= 1<<53-1 || a.Revision >= 1<<53-1 ||
 			a.PendingPrint.MM < 0 || (a.Baseline != nil && a.Baseline.MM < 0) {
@@ -279,17 +298,60 @@ func (m *module) prepareRestore(b, current backupData, targets map[string]string
 		a.Version, a.Revision = max(a.Version, previous.Version)+1, max(a.Revision, previous.Revision)+1
 		assignments[key] = a
 	}
-	data, err := json.Marshal([]any{b, current, m.preferenceVersion, m.dataFolder(), assignments})
-	if err != nil {
+	hash := sha256.New()
+	encoder := json.NewEncoder(hash)
+	if err := encoder.Encode([]any{m.preferenceVersion, m.dataFolder(), targets}); err != nil {
 		return nil, preview, err
 	}
-	preview.Token = fmt.Sprintf("%x", sha256.Sum256(data))
+	for _, snapshot := range []backupData{b, current} {
+		if err := hashBackup(encoder, snapshot); err != nil {
+			return nil, preview, err
+		}
+	}
+	preview.Token = fmt.Sprintf("%x", hash.Sum(nil))
 	return assignments, preview, nil
+}
+
+// Encode records incrementally. A JSON encoder still buffers each value it
+// encodes, so encoding the full backup into the hash would use a large buffer.
+func hashBackup(encoder *json.Encoder, snapshot backupData) error {
+	records := snapshot.Assignments
+	snapshot.Assignments = nil
+	if err := encoder.Encode(snapshot); err != nil {
+		return err
+	}
+	if err := encoder.Encode(len(records)); err != nil {
+		return err
+	}
+	for _, key := range slices.Sorted(maps.Keys(records)) {
+		record := records[key]
+		history, days, prints := record.State.History, record.State.UsageDays, record.State.Prints
+		record.State.History, record.State.UsageDays, record.State.Prints = nil, nil, nil
+		if err := encoder.Encode([]any{key, record, len(history), len(days), len(prints)}); err != nil {
+			return err
+		}
+		for _, entry := range history {
+			if err := encoder.Encode(entry); err != nil {
+				return err
+			}
+		}
+		for _, date := range slices.Sorted(maps.Keys(days)) {
+			if err := encoder.Encode([]any{date, days[date]}); err != nil {
+				return err
+			}
+		}
+		for _, job := range slices.Sorted(maps.Keys(prints)) {
+			if err := encoder.Encode([]any{job, prints[job]}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (m *module) backupAccess(w http.ResponseWriter, r *http.Request) bool {
 	if !m.canEditInventory(r) {
-		problem(w, 403, "Für Datensicherungen fehlt die Berechtigung.")
+		problem(w, 403, "Permission to back up extension data is required.")
 		return false
 	}
 	return true
@@ -306,68 +368,146 @@ func (m *module) dataBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.writes.Lock()
-	defer m.writes.Unlock()
 	if m.dataDirectory == "" {
-		problem(w, 503, "Datenverzeichnis noch nicht verfügbar.")
+		m.writes.Unlock()
+		problem(w, 503, "The data directory is not available yet.")
 		return
 	}
 	b, err := m.collectBackup(devices)
+	directory := m.dataDirectory
+	m.writes.Unlock()
 	if err != nil {
 		backupFailure(w, err, "export")
 		return
 	}
 	b.Created = time.Now().UTC()
-	data, err := marshalBackup(b)
+	file, err := backuptransfer.NewFile(directory)
 	if err != nil {
-		backupFailure(w, err, "export")
+		backupFailure(w, err, "export_open")
 		return
 	}
-	var compressed bytes.Buffer
-	writer := gzip.NewWriter(&compressed)
-	_, writeErr := writer.Write(data)
+	keep := false
+	defer func() {
+		if !keep {
+			backuptransfer.RemoveFile(file)
+		}
+	}()
+	writer := gzip.NewWriter(file)
+	writeErr := streamBackup(writer, b, backupLimit)
 	if err := errors.Join(writeErr, writer.Close()); err != nil {
 		backupFailure(w, err, "export_compress")
 		return
 	}
-	if compressed.Len() > backupTransferLimit {
-		codedProblem(w, 413, "BACKUP_LIMIT", "Die Sicherung überschreitet das Übertragungslimit.")
+	info, err := file.Stat()
+	if err != nil {
+		backupFailure(w, err, "export_size")
 		return
 	}
+	size := int(info.Size())
 	w.Header().Set("Cache-Control", "no-store")
-	jsonResponse(w, map[string]string{"data": base64.StdEncoding.EncodeToString(compressed.Bytes())})
-}
-
-func marshalBackup(b backupData) ([]byte, error) {
-	data, err := json.Marshal(b)
-	if err == nil && len(data) > backupLimit-1024 {
-		err = errors.New("backup exceeds size limit")
+	if size <= backuptransfer.ChunkSize {
+		chunk := make([]byte, size)
+		if _, err := file.ReadAt(chunk, 0); err != nil {
+			backupFailure(w, err, "export_read")
+			return
+		}
+		jsonResponse(w, backupPart{Data: chunk})
+		return
 	}
-	return data, err
+	id, err := m.backupDownloads.Start(routesapi.PrincipalOf(r), size, file, true)
+	if err != nil {
+		backupTransferProblem(w)
+		return
+	}
+	keep = true
+	jsonResponse(w, backupPart{Transfer: id, Size: size})
 }
 
 func (m *module) previewBackup(w http.ResponseWriter, r *http.Request) { m.importBackup(w, r, false) }
 func (m *module) restoreBackup(w http.ResponseWriter, r *http.Request) { m.importBackup(w, r, true) }
 
 func decodeBackup(encoded string) (backupData, error) {
-	var b backupData
-	if len(encoded) > base64.StdEncoding.EncodedLen(backupTransferLimit) {
-		return b, errors.New("backup exceeds transfer limit")
+	if len(encoded) > base64.StdEncoding.EncodedLen(backuptransfer.ChunkSize) {
+		return backupData{}, errBackupLimit
 	}
 	compressed := base64.NewDecoder(base64.StdEncoding, strings.NewReader(encoded))
+	return readBackup(compressed)
+}
+
+func readBackup(compressed io.Reader) (backupData, error) {
+	var b backupData
 	reader, err := gzip.NewReader(compressed)
 	if err != nil {
 		return b, err
 	}
 	defer reader.Close()
-	data, err := io.ReadAll(io.LimitReader(reader, backupLimit+1))
-	if err != nil {
-		return b, err
+	limited := &io.LimitedReader{R: reader, N: backupLimit + 1}
+	decoder := json.NewDecoder(limited)
+	err = decoder.Decode(&b)
+	if err == nil {
+		if trailing := decoder.Decode(new(any)); trailing != io.EOF {
+			err = errors.New("invalid data after backup")
+		}
 	}
-	if len(data) > backupLimit {
-		return b, errors.New("backup exceeds size limit")
+	if limited.N == 0 {
+		return b, errBackupLimit
 	}
-	err = json.Unmarshal(data, &b)
 	return b, err
+}
+
+func backupTransferProblem(w http.ResponseWriter) {
+	codedProblem(w, http.StatusConflict, "BACKUP_TRANSFER", "The backup transfer is unavailable or has expired. Start the transfer again.")
+}
+
+func (m *module) transferBackup(w http.ResponseWriter, r *http.Request) {
+	if !m.backupAccess(w, r) {
+		return
+	}
+	var part backupPart
+	if !decodeJSON(w, r, routesapi.MaxModuleBody, &part) ||
+		part.Offset < 0 || part.Size < 0 || part.Size > backupCompressedLimit || len(part.Data) > backuptransfer.ChunkSize {
+		codedProblem(w, http.StatusBadRequest, "BACKUP_INVALID", "Invalid backup transfer request.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	owner := routesapi.PrincipalOf(r)
+	switch {
+	case part.Size > 0 && part.Transfer == "" && len(part.Data) == 0 && part.Offset == 0:
+		m.writes.RLock()
+		directory := m.dataDirectory
+		m.writes.RUnlock()
+		if directory == "" {
+			problem(w, 503, "The data directory is not available yet.")
+			return
+		}
+		file, err := backuptransfer.NewFile(directory)
+		if err != nil {
+			backupFailure(w, err, "upload_open")
+			return
+		}
+		id, err := m.backupUploads.Start(owner, part.Size, file, false)
+		if err != nil {
+			backuptransfer.RemoveFile(file)
+			backupTransferProblem(w)
+			return
+		}
+		jsonResponse(w, backupPart{Transfer: id})
+	case part.Size == 0 && len(part.Data) > 0:
+		if err := m.backupUploads.Append(owner, part.Transfer, part.Offset, part.Data); err != nil {
+			backupTransferProblem(w)
+			return
+		}
+		jsonResponse(w, map[string]int{"received": part.Offset + len(part.Data)})
+	case part.Size == 0 && part.Transfer != "":
+		chunk, err := m.backupDownloads.ReadChunk(owner, part.Transfer, part.Offset)
+		if err != nil {
+			backupTransferProblem(w)
+			return
+		}
+		jsonResponse(w, backupPart{Data: chunk})
+	default:
+		codedProblem(w, http.StatusBadRequest, "BACKUP_INVALID", "Invalid backup transfer request.")
+	}
 }
 
 func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool) {
@@ -375,42 +515,58 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		return
 	}
 	var request backupRequest
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, routesapi.MaxModuleBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&request); err != nil || dec.Decode(new(any)) != io.EOF {
-		codedProblem(w, 400, "BACKUP_INVALID", "Ungültige Spoolman-Connect-Sicherungsdatei.")
+	if !decodeJSON(w, r, routesapi.MaxModuleBody, &request) || (request.Data == "") == (request.Upload == "") {
+		codedProblem(w, 400, "BACKUP_INVALID", "Invalid Spoolman Connect backup file.")
 		return
 	}
-	backup, err := decodeBackup(request.Data)
+	var backup backupData
+	var err error
+	if request.Upload != "" {
+		err = m.backupUploads.Complete(routesapi.PrincipalOf(r), request.Upload, func(reader io.Reader) error {
+			var decodeErr error
+			backup, decodeErr = readBackup(reader)
+			return decodeErr
+		})
+		if errors.Is(err, backuptransfer.ErrUnavailable) {
+			backupTransferProblem(w)
+			return
+		}
+	} else {
+		backup, err = decodeBackup(request.Data)
+	}
+	if errors.Is(err, errBackupLimit) {
+		backupFailure(w, err, "import")
+		return
+	}
 	if err != nil || !validBackup(backup) {
-		codedProblem(w, 400, "BACKUP_INVALID", "Ungültige Spoolman-Connect-Sicherungsdatei.")
+		codedProblem(w, 400, "BACKUP_INVALID", "Invalid Spoolman Connect backup file.")
 		return
 	}
 	principal := routesapi.PrincipalOf(r)
+	m.writes.RLock()
+	directory, s := m.dataDirectory, m.spool.Load()
+	m.writes.RUnlock()
+	if directory == "" {
+		problem(w, 503, "The data directory is not available yet.")
+		return
+	}
+	if s == nil || s.invalid {
+		codedProblem(w, 409, "BACKUP_ENDPOINT", "Configure the Spoolman address first.")
+		return
+	}
 	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		backupFailure(w, err, "restore_devices")
 		return
 	}
-	m.writes.Lock()
-	defer m.writes.Unlock()
-	if m.dataDirectory == "" {
-		problem(w, 503, "Datenverzeichnis noch nicht verfügbar.")
-		return
-	}
-	s := m.spool.Load()
-	if s == nil || s.invalid {
-		codedProblem(w, 409, "BACKUP_ENDPOINT", "Richte zuerst die Spoolman-Adresse ein.")
-		return
-	}
 	targets, affected, ok := backupTargets(s, backup, devices)
 	if !ok {
-		codedProblem(w, 409, "BACKUP_MATCH", "Drucker und Werkzeuge der Sicherung müssen eindeutig zugeordnet werden können.")
+		codedProblem(w, 409, "BACKUP_MATCH", "The printers and tools in the backup must match available printers and tools unambiguously.")
 		return
 	}
 	for _, d := range affected {
 		if !m.canOperate(r.Context(), principal, d.ID) {
-			codedProblem(w, 403, "BACKUP_SCOPE", "Für alle betroffenen Drucker ist die Berechtigung zum Bedienen erforderlich.")
+			codedProblem(w, 403, "BACKUP_SCOPE", "You need permission to operate every printer affected by the restore.")
 			return
 		}
 	}
@@ -418,9 +574,16 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		var state string
 		_ = json.Unmarshal(d.State["/state"], &state)
 		if d.Connected && activeJobState(state) {
-			codedProblem(w, 409, "BACKUP_PRINTING", "Warte, bis die laufenden Drucke fertig sind.")
+			codedProblem(w, 409, "BACKUP_PRINTING", "Wait for the active prints to finish.")
 			return
 		}
+	}
+	m.writes.Lock()
+	defer m.writes.Unlock()
+	// Target keys must still refer to the runtime checked above.
+	if m.spool.Load() != s || m.dataDirectory != directory {
+		codedProblem(w, 409, "BACKUP_CHANGED", "The data has changed. Review the restore preview again.")
+		return
 	}
 	current, err := m.collectBackup(affected)
 	if err != nil {
@@ -429,7 +592,7 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 	}
 	records, preview, err := m.prepareRestore(backup, current, targets)
 	if err != nil {
-		codedProblem(w, 409, "BACKUP_MATCH", "Drucker und Werkzeuge der Sicherung müssen eindeutig zugeordnet werden können.")
+		codedProblem(w, 409, "BACKUP_MATCH", "The printers and tools in the backup must match unambiguously.")
 		return
 	}
 	if !apply {
@@ -437,12 +600,15 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		return
 	}
 	if request.Token != preview.Token {
-		codedProblem(w, 409, "BACKUP_CHANGED", "Daten haben sich geändert. Prüfe die Vorschau erneut.")
+		codedProblem(w, 409, "BACKUP_CHANGED", "The data has changed. Review the restore preview again.")
 		return
 	}
 	if err := m.activateRestore(backup, records); err != nil {
 		backupFailure(w, err, "restore_save")
 		return
+	}
+	if request.Upload != "" {
+		m.backupUploads.Forget(routesapi.PrincipalOf(r), request.Upload)
 	}
 	log.Printf("Spoolman event=backup_restored records=%d matched=%d pending=%d", preview.Records, preview.Matched, preview.Pending)
 	jsonResponse(w, map[string]bool{"saved": true})
@@ -469,7 +635,8 @@ func (m *module) activateRestore(b backupData, assignments map[string]assignment
 		return err
 	}
 	for key, a := range assignments {
-		if err := writeJSON(state, key, a); err != nil {
+		a.ConnectionID = m.spool.Load().connectionID
+		if err := writeAssignment(state, key, a); err != nil {
 			return err
 		}
 	}
@@ -477,12 +644,17 @@ func (m *module) activateRestore(b backupData, assignments map[string]assignment
 	current := m.configured
 	cfg.BackupEnabled, cfg.BackupFolder, cfg.BackupHours, cfg.BackupKeep =
 		current.BackupEnabled, current.BackupFolder, current.BackupHours, current.BackupKeep
-	if err := writeJSON(dir, preferencesFile, storedPreferences{Version: version, Values: cfg}); err != nil {
+	if err := writeJSON(dir, preferencesFile, storedPreferences{SchemaVersion: dataSchemaVersion, Version: version, Values: cfg}); err != nil {
 		return err
 	}
 	cfg.URL = current.URL
 	s, policy, err := runtimeSettings(cfg, state)
 	if err != nil {
+		return err
+	}
+	previous := m.spool.Load()
+	s.keySeed, s.connectionID = previous.keySeed, previous.connectionID
+	if err := s.loadStatisticsGeneration(); err != nil {
 		return err
 	}
 	if err := writeJSON(m.dataDirectory, activeDataFile, name); err != nil {
@@ -494,9 +666,67 @@ func (m *module) activateRestore(b backupData, assignments map[string]assignment
 	return nil
 }
 
+// Keep two previous completed restores alongside the active one. Cleanup only
+// runs at startup, before any runtime can hold a snapshot of a previous store.
+func pruneRestoreDirectories(directory, active string) error {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	entries, err := dir.ReadDir(-1)
+	_ = dir.Close()
+	if err != nil {
+		return err
+	}
+	type restore struct {
+		name    string
+		version int64
+	}
+	var old []restore
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == active || !entry.IsDir() || !restoreDirectory.MatchString(name) {
+			continue
+		}
+		versionText := strings.TrimPrefix(name, "restore-")
+		version, err := strconv.ParseInt(versionText, 10, 64)
+		if err != nil {
+			continue
+		}
+		raw, err := root.ReadFile(filepath.Join(name, preferencesFile))
+		if err != nil {
+			continue
+		}
+		var prefs storedPreferences
+		if json.Unmarshal(raw, &prefs) != nil || prefs.Version != versionText {
+			continue
+		}
+		info, err := root.Lstat(filepath.Join(name, "assignments"))
+		if err == nil && info.IsDir() {
+			old = append(old, restore{name, version})
+		}
+	}
+	slices.SortFunc(old, func(a, b restore) int { return cmp.Compare(b.version, a.version) })
+	for _, entry := range old[min(2, len(old)):] {
+		if err := root.RemoveAll(entry.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func backupFailure(w http.ResponseWriter, err error, stage string) {
 	logFailure("backup_failed", err, "stage=%s", stage)
-	problem(w, 503, "Die Datensicherung konnte nicht verarbeitet werden.")
+	if errors.Is(err, errBackupLimit) {
+		codedProblem(w, http.StatusRequestEntityTooLarge, "BACKUP_LIMIT", "The backup exceeds the 64 MiB archive limit.")
+		return
+	}
+	problem(w, 503, "The backup could not be processed.")
 }
 
 func validBackupPreferences(cfg settings) bool {
@@ -537,6 +767,8 @@ func (m *module) followBackups(ctx context.Context) {
 		case <-m.backupWake:
 			now = time.Now()
 		}
+		m.backupUploads.Expire(now)
+		m.backupDownloads.Expire(now)
 		if err := m.automaticBackup(ctx, now.UTC()); err != nil {
 			logFailure("backup_failed", err, "stage=automatic")
 		}
@@ -546,9 +778,9 @@ func (m *module) followBackups(ctx context.Context) {
 func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 	m.backupRun.Lock()
 	defer m.backupRun.Unlock()
-	m.writes.Lock()
+	m.writes.RLock()
 	config, directory, version := m.configured, m.dataDirectory, m.preferenceVersion
-	m.writes.Unlock()
+	m.writes.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -578,7 +810,20 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 	}
 	var backups []string
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && automaticBackupName.MatchString(entry.Name()) {
+		if !automaticBackupName.MatchString(entry.Name()) {
+			if backupTempName.MatchString(entry.Name()) {
+				regular, err := jsonstore.RegularFile(entry)
+				if err == nil && regular {
+					err = root.Remove(entry.Name())
+				}
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					logFailure("backup_temp_cleanup_failed", err, "")
+				}
+			}
+			continue
+		}
+		info, err := entry.Info()
+		if err == nil && info.Mode().IsRegular() {
 			backups = append(backups, entry.Name())
 		}
 	}
@@ -597,7 +842,7 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 			break
 		}
 		if err == nil && m.verifiedBackup.valid(root, backups[i]) {
-			return pruneBackupCandidates(root, backups, past, keep)
+			return m.verifiedBackup.prune(root, backups, past, keep)
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -617,36 +862,43 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 		return err
 	}
 	b.Created = now
-	data, err := marshalBackup(b)
-	if err != nil {
+	if err := writeAutomaticBackup(root, name, b, backupLimit); err != nil {
 		return err
 	}
-	if err := writeAutomaticBackup(root, name, data); err != nil {
-		return err
-	}
+	m.verifiedBackup.remember(root, name)
 	backups = slices.Insert(backups, past, name)
 	log.Printf("Spoolman event=automatic_backup_saved records=%d keep=%d", len(b.Assignments), keep)
-	return pruneBackupCandidates(root, backups, past+1, keep)
+	return m.verifiedBackup.prune(root, backups, past+1, keep)
 }
 
-func pruneBackupCandidates(root *os.Root, backups []string, past, keep int) error {
+func (v *backupVerification) prune(root *os.Root, backups []string, past, keep int) error {
 	if len(backups) <= keep {
 		return nil
 	}
 	// Prefer a recent backup on the corrected clock over backups dated in the future.
 	backups = append(slices.Clone(backups[past:]), backups[:past]...)
-	backups = slices.DeleteFunc(backups, func(name string) bool { return !isAutomaticBackup(root, name) })
+	backups = slices.DeleteFunc(backups, func(name string) bool { return !v.valid(root, name) })
 	for _, name := range backups[:max(0, len(backups)-keep)] {
 		if err := root.Remove(name); err != nil {
 			return err
 		}
+		delete(v.files, name)
 	}
 	return nil
 }
 
 type backupVerification struct {
 	directory string
-	info      os.FileInfo
+	files     map[string]os.FileInfo
+}
+
+func (v *backupVerification) remember(root *os.Root, name string) {
+	if v.directory != root.Name() || v.files == nil {
+		v.directory, v.files = root.Name(), make(map[string]os.FileInfo)
+	}
+	if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+		v.files[name] = info
+	}
 }
 
 func (v *backupVerification) valid(root *os.Root, name string) bool {
@@ -654,34 +906,55 @@ func (v *backupVerification) valid(root *os.Root, name string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	if v.directory == root.Name() && v.info != nil && v.info.Name() == name &&
-		v.info.Size() == info.Size() && v.info.ModTime().Equal(info.ModTime()) && os.SameFile(v.info, info) {
+	if previous := v.files[name]; v.directory == root.Name() && previous != nil &&
+		previous.Size() == info.Size() && previous.ModTime().Equal(info.ModTime()) && os.SameFile(previous, info) {
 		return true
 	}
 	if !isAutomaticBackup(root, name) {
 		return false
 	}
-	*v = backupVerification{directory: root.Name(), info: info}
+	v.remember(root, name)
 	return true
 }
 
-// Backups are immutable, with a unique timestamped name. A partial write is
-// removed on error and ignored by later runs if the process stops mid-write.
-func writeAutomaticBackup(root *os.Root, name string, data []byte) error {
-	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+var backupTempName = regexp.MustCompile(`^\.backup-write-[A-Z2-7]{26}$`)
+
+// Publish only complete automatic backups in the module's private directory.
+func writeAutomaticBackup(root *os.Root, name string, backup backupData, limit int) error {
+	if _, err := root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		if err == nil {
+			return os.ErrExist
+		}
+		return err
+	}
+	file, temporary, err := createTempAt(root, ".backup-write-")
 	if err != nil {
 		return err
 	}
-	if _, err = file.Write(data); err == nil {
+	defer root.Remove(temporary)
+	if err = streamBackup(file, backup, limit); err == nil {
 		err = file.Sync()
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		_ = root.Remove(name)
+		return err
 	}
-	return err
+	if runtime.GOOS == "windows" {
+		// The guarded directory belongs to the module. Go's handle-relative
+		// rename can fail on Windows even for two names in the same root.
+		held, err := root.Stat(".")
+		if err != nil {
+			return err
+		}
+		current, err := os.Lstat(root.Name())
+		if err != nil || !os.SameFile(held, current) {
+			return errors.New("backup directory changed")
+		}
+		return os.Rename(filepath.Join(root.Name(), temporary), filepath.Join(root.Name(), name))
+	}
+	return root.Rename(temporary, name)
 }
 
 func isAutomaticBackup(root *os.Root, name string) bool {
@@ -695,6 +968,6 @@ func isAutomaticBackup(root *os.Root, name string) bool {
 		Created time.Time `json:"created"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(data, backupLimit+1))
-	return decoder.Decode(&header) == nil && header.Format == 1 &&
+	return decoder.Decode(&header) == nil && decoder.Decode(new(any)) == io.EOF && header.Format == 1 &&
 		name == "spoolman-connect-"+header.Created.UTC().Format("20060102T150405.000000000Z")+".json"
 }

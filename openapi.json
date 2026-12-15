@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.4.1",
+    "version": "0.5.0",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
@@ -10,24 +10,35 @@
       "get": {
         "operationId": "export-spoolman-backup",
         "summary": "Export Spoolman Connect data",
-        "description": "Requires configure_resource on the sink kind. Exports records for printers visible to the caller. Returns gzip-compressed JSON encoded as base64.",
+        "description": "Requires configure_resource on the sink kind. Exports records for printers visible to the caller. Returns base64-encoded gzip data inline, or a transfer ID and compressed size in bytes for a larger archive. The JSON archive limit is 64 MiB.",
         "responses": {
-          "200": {
-            "description": "Portable backup as lossless JSON text.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "403": {"description": "The caller lacks the required backup permissions."}
+          "200": {"description": "Inline backup or download reference.", "content": {"application/json": {"schema": {"oneOf": [
+            {"type": "object", "required": ["data"], "properties": {"data": {"type": "string", "contentEncoding": "base64"}}},
+            {"type": "object", "required": ["transfer", "size"], "properties": {"transfer": {"type": "string"}, "size": {"type": "integer"}}}
+          ]}}}},
+          "403": {"$ref": "#/components/responses/Problem"},
+          "409": {"$ref": "#/components/responses/Problem"},
+          "413": {"$ref": "#/components/responses/Problem"},
+          "503": {"$ref": "#/components/responses/Problem"}
+        }
+      }
+    },
+    "/data-backup/transfer": {
+      "post": {
+        "operationId": "transfer-spoolman-backup",
+        "summary": "Transfer a large backup in chunks",
+        "description": "Requires configure_resource on the sink kind. Send size to start an upload. Append base64 data with the returned transfer ID and next offset. Read a download with its transfer ID and byte offset. Each part is at most 512 KiB before base64 encoding. Transfers expire after 15 minutes and are scoped to the signed-in user.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {
+          "transfer": {"type": "string"}, "size": {"type": "integer", "minimum": 1},
+          "offset": {"type": "integer", "minimum": 0}, "data": {"type": "string", "contentEncoding": "base64"}
+        }}}}},
+        "responses": {
+          "200": {"description": "Upload reference, byte count acknowledged, or download part.", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "transfer": {"type": "string"}, "received": {"type": "integer"}, "data": {"type": "string", "contentEncoding": "base64"}
+          }}}}},
+          "400": {"$ref": "#/components/responses/Problem"},
+          "403": {"$ref": "#/components/responses/Problem"},
+          "409": {"$ref": "#/components/responses/Problem"}
         }
       }
     },
@@ -35,40 +46,17 @@
       "post": {
         "operationId": "preview-spoolman-backup",
         "summary": "Preview a Spoolman Connect restore",
-        "description": "Requires configure_resource on the sink kind and operate on every affected printer. Validates the gzip-compressed, base64-encoded backup and returns a restore token.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "data"
-                ],
-                "properties": {
-                  "data": {
-                    "type": "string"
-                  },
-                  "token": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        },
+        "description": "Requires configure_resource on the sink kind and operate on every affected printer. Validates an inline backup or a completed upload and returns a restore token.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/BackupSource"}}}},
         "responses": {
-          "200": {
-            "description": "Restore preview or result.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "403": {"description": "The caller lacks the required backup permissions."}
+          "200": {"description": "Restore preview.", "content": {"application/json": {"schema": {"type": "object", "properties": {
+            "token": {"type": "string"}, "records": {"type": "integer"}, "existing": {"type": "integer"},
+            "matched": {"type": "integer"}, "pending": {"type": "integer"}
+          }}}}},
+          "400": {"$ref": "#/components/responses/Problem"},
+          "403": {"$ref": "#/components/responses/Problem"},
+          "409": {"$ref": "#/components/responses/Problem"},
+          "413": {"$ref": "#/components/responses/Problem"}
         }
       }
     },
@@ -76,41 +64,16 @@
       "post": {
         "operationId": "restore-spoolman-backup",
         "summary": "Restore Spoolman Connect data",
-        "description": "Requires configure_resource on the sink kind, operate on every affected printer and a current restore preview token. Replaces only the positions included in the backup.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "data",
-                  "token"
-                ],
-                "properties": {
-                  "data": {
-                    "type": "string"
-                  },
-                  "token": {
-                    "type": "string"
-                  }
-                }
-              }
-            }
-          }
-        },
+        "description": "Requires configure_resource on the sink kind, operate on every affected printer and the current restore preview token. Replaces only the positions included in the backup.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"allOf": [
+          {"$ref": "#/components/schemas/BackupSource"}, {"required": ["token"]}
+        ]}}}},
         "responses": {
-          "200": {
-            "description": "Restore preview or result.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
-          },
-          "403": {"description": "The caller lacks the required backup permissions."}
+          "200": {"$ref": "#/components/responses/Saved"},
+          "400": {"$ref": "#/components/responses/Problem"},
+          "403": {"$ref": "#/components/responses/Problem"},
+          "409": {"$ref": "#/components/responses/Problem"},
+          "413": {"$ref": "#/components/responses/Problem"}
         }
       }
     },
@@ -119,14 +82,14 @@
         "operationId": "get-spoolman-preferences",
         "summary": "Read Spoolman Connect preferences",
         "description": "Requires configure_resource on the sink kind. The Spoolman endpoint is managed by the host.",
-        "responses": {"200": {"description": "The settings and their version.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+        "responses": {"200": {"description": "The settings and their version.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Preferences"}}}}, "403": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       },
       "put": {
         "operationId": "put-spoolman-preferences",
         "summary": "Save Spoolman Connect preferences",
         "description": "Requires configure_resource on the sink kind and the current settings version.",
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["version", "values"], "properties": {"version": {"type": "string"}, "values": {"type": "object"}}}}}},
-        "responses": {"200": {"description": "The saved settings.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Preferences"}}}},
+        "responses": {"200": {"description": "The saved settings.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Preferences"}}}}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "412": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       }
     },
     "/usage-statistics": {
@@ -134,13 +97,34 @@
         "operationId": "spoolman-usage-statistics",
         "summary": "Read daily filament consumption for visible printer tools",
         "description": "Aggregates recent bookings for printers the caller may see.",
-        "responses": {"200": {"description": "Consumption totals keyed by UTC date.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+        "responses": {"200": {"description": "Consumption totals keyed by UTC date.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UsageDays"}}}}, "403": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       },
       "delete": {
         "operationId": "reset-spoolman-usage-statistics",
         "summary": "Reset the filament consumption statistics",
         "description": "Requires configure_resource on the sink kind. Does not change assignments, debits or their history.",
-        "responses": {"200": {"description": "The statistic was reset.", "content": {"application/json": {"schema": {"type": "object"}}}}}
+        "responses": {"200": {"$ref": "#/components/responses/Saved"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
+    "/usage-statistics/by-printer": {
+      "get": {
+        "operationId": "spoolman-printer-usage-statistics",
+        "summary": "Read daily filament consumption split by printer",
+        "description": "Returns a combined total and one series per printer the signed-in caller may see.",
+        "responses": {
+          "200": {"description": "Daily combined and per-printer totals.", "content": {"application/json": {"schema": {
+            "type": "object",
+            "required": ["total", "printers"],
+            "properties": {
+              "total": {"$ref": "#/components/schemas/UsageDays"},
+              "printers": {"type": "array", "items": {"type": "object", "required": ["id", "name", "days"], "properties": {
+                "id": {"type": "string"}, "name": {"type": "string"}, "days": {"$ref": "#/components/schemas/UsageDays"}
+              }}}
+            }
+          }}}},
+          "403": {"$ref": "#/components/responses/Problem"},
+          "503": {"$ref": "#/components/responses/Problem"}
+        }
       }
     },
     "/inventory-policy": {
@@ -166,7 +150,7 @@
             "archived": {"type": "boolean"}
           }
         }}}},
-        "responses": {"200": {"description": "The edit was saved.", "content": {"application/json": {"schema": {"type": "object", "properties": {"saved": {"type": "boolean"}}}}}}}
+        "responses": {"200": {"description": "The edit was saved.", "content": {"application/json": {"schema": {"type": "object", "properties": {"saved": {"type": "boolean"}}}}}}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       }
     },
     "/print-policy": {
@@ -182,7 +166,43 @@
         "operationId": "list-spoolman-spools",
         "summary": "List active reels",
         "description": "Requires a signed-in viewer. Returns the active inventory from the configured Spoolman instance.",
-        "responses": {"200": {"$ref": "#/components/responses/Rows"}, "403": {"description": "No viewer principal."}}
+        "responses": {"200": {"$ref": "#/components/responses/Rows"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
+    "/positions/assignment": {
+      "put": {
+        "operationId": "set-spoolman-assignment",
+        "summary": "Assign or unassign a spool at a printer position",
+        "description": "Requires permission to operate the printer. Supply spool_id 0 to unassign.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionAssignment"}}}},
+        "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
+    "/positions/bookings": {
+      "post": {
+        "operationId": "book-spoolman-usage",
+        "summary": "Book previously unassigned filament usage",
+        "description": "Requires permission to operate the printer. Supply the destination spool and optionally an unbooked print identifier.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionBooking"}}}},
+        "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
+    "/positions/pending/acknowledge": {
+      "post": {
+        "operationId": "acknowledge-spoolman-booking",
+        "summary": "Acknowledge a deduction already verified in Spoolman",
+        "description": "Requires permission to operate the printer. Clears the pending review and records the verified deduction in history.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionVersion"}}}},
+        "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
+    "/positions/pending/retry": {
+      "post": {
+        "operationId": "retry-spoolman-booking",
+        "summary": "Retry a deduction the operator verified was missing in Spoolman",
+        "description": "Requires permission to operate the printer. Sends a new debit only after the operator has verified the earlier attempt.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionVersion"}}}},
+        "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       }
     },
     "/positions": {
@@ -190,12 +210,19 @@
         "operationId": "list-spoolman-positions",
         "summary": "List printer positions",
         "description": "Shows spool assignments, unassigned usage, unresolved bookings, and recent booking history for visible tools.",
-        "responses": {"200": {"$ref": "#/components/responses/Rows"}}
+        "responses": {
+          "200": {"description": "Visible printer positions.", "content": {"application/json": {"schema": {
+            "type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}
+          }}}},
+          "403": {"$ref": "#/components/responses/Problem"},
+          "503": {"$ref": "#/components/responses/Problem"}
+        }
       },
       "post": {
         "operationId": "change-spoolman-position",
         "summary": "Change the assignment, book unassigned usage, or acknowledge an unresolved booking",
-        "description": "Requires permission to operate the printer and the current position version. To book previously unassigned usage, set book and specify the destination spool. Acknowledge unresolved bookings only after checking them in Spoolman.",
+        "description": "Compatibility route. New callers can use the separate assignment, booking, acknowledgement and retry operations. Requires permission to operate the printer and the current position version.",
+        "deprecated": true,
         "requestBody": {
           "required": true,
           "content": {"application/json": {"schema": {
@@ -228,7 +255,114 @@
     }
   },
   "components": {
+    "schemas": {
+      "Preferences": {
+        "type": "object", "required": ["version", "values"], "additionalProperties": false,
+        "properties": {
+          "schema_version": {"type": "integer"}, "version": {"type": "string"},
+          "values": {"type": "object", "additionalProperties": false,
+            "required": ["usage_unit", "history_retention", "statistics_retention", "statistics_mode"],
+            "properties": {
+              "backup_enabled": {"type": "boolean"}, "backup_hours": {"type": "integer", "minimum": 0, "maximum": 720},
+              "backup_keep": {"type": "integer", "minimum": 0, "maximum": 100},
+              "backup_folder": {"const": "", "deprecated": true},
+              "usage_unit": {"enum": ["g", "mm"]},
+              "history_retention": {"enum": ["30", "90", "180", "unlimited"]},
+              "statistics_retention": {"enum": ["30", "90", "365", "unlimited"]},
+              "statistics_mode": {"enum": ["visible", "hidden", "paused"]},
+              "log_successful_bookings": {"type": ["boolean", "null"]},
+              "log_unassigned_usage": {"type": ["boolean", "null"]},
+              "retry_unconfirmed_bookings": {"type": "boolean"},
+              "confirm_spool_before_print": {"type": ["boolean", "null"]},
+              "preflight_material_warning": {"type": ["boolean", "null"]},
+              "preflight_spool_suggestions": {"type": ["boolean", "null"]}
+            }
+          }
+        }
+      },
+      "BackupSource": {
+        "type": "object",
+        "oneOf": [{"required": ["data"]}, {"required": ["upload"]}],
+        "properties": {
+          "data": {"type": "string", "contentEncoding": "base64"},
+          "upload": {"type": "string"},
+          "token": {"type": "string"}
+        }
+      },
+      "PrinterPosition": {
+        "type": "object",
+        "required": ["device", "connected", "printing"],
+        "properties": {
+          "device": {"type": "string"}, "name": {"type": "string"}, "model": {"type": "string"},
+          "tool": {"type": "string"}, "connected": {"type": "boolean"}, "printing": {"type": "boolean", "description": "A print is active, including when paused."},
+          "paused": {"type": "boolean"}, "switch_needs_pause": {"type": "boolean"}, "has_odometer": {"type": "boolean"},
+          "gcode_tools": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+          "spool_id": {"type": "integer", "minimum": 0}, "pending_spool_id": {"type": "integer", "minimum": 0},
+          "pending_mm": {"type": "number", "minimum": 0}, "unassigned_mm": {"type": "number", "minimum": 0},
+          "pending_reason": {"type": "string"}, "pending_retried": {"type": "boolean"}, "pending_last_used_hint": {"type": "boolean"},
+          "pending_print": {"$ref": "#/components/schemas/OpenUsage"},
+          "open_prints": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/OpenUsage"}},
+          "history": {"type": "array", "items": {"$ref": "#/components/schemas/BookedUsage"}},
+          "version": {"type": "integer", "minimum": 0},
+          "assignment_version": {"type": "integer", "minimum": 0}
+        }
+      },
+      "OpenUsage": {
+        "type": "object",
+        "required": ["name", "mm"],
+        "properties": {"name": {"type": "string"}, "mm": {"type": "number", "minimum": 0}, "job": {"type": "string"}}
+      },
+      "BookedUsage": {
+        "type": "object",
+        "properties": {
+          "job": {"type": "string"}, "name": {"type": "string"}, "spool_id": {"type": "integer", "minimum": 0},
+          "mm": {"type": "number", "minimum": 0}, "grams": {"type": "number", "minimum": 0},
+          "at": {"type": "string", "format": "date-time"}, "state": {"type": "string"},
+          "retried": {"type": "boolean"}, "reason": {"type": "string"}
+        }
+      },
+      "PositionVersion": {
+        "type": "object",
+        "required": ["device", "tool", "version"],
+        "properties": {"device": {"type": "string"}, "tool": {"type": "string"}, "version": {"type": "integer", "minimum": 0}}
+      },
+      "PositionAssignment": {
+        "allOf": [{"$ref": "#/components/schemas/PositionVersion"}, {"type": "object", "required": ["spool_id"],
+          "properties": {"spool_id": {"type": "integer", "minimum": 0}, "assignment_version": {"type": "integer", "minimum": 0}, "source": {"type": "string", "enum": ["preflight"]}}}]
+      },
+      "PositionBooking": {
+        "allOf": [{"$ref": "#/components/schemas/PositionVersion"}, {"type": "object", "required": ["spool_id"],
+          "properties": {"spool_id": {"type": "integer", "minimum": 1}, "print": {"type": "string"}}}]
+      },
+      "UsageQuantity": {
+        "type": "object",
+        "required": ["mm", "grams"],
+        "properties": {
+          "mm": {"type": "number", "minimum": 0},
+          "grams": {"type": "number", "minimum": 0},
+          "unknown_mm": {"type": "number", "minimum": 0}
+        }
+      },
+      "UsageDays": {
+        "type": "object",
+        "additionalProperties": {"type": "object", "required": ["total"], "properties": {
+          "total": {"$ref": "#/components/schemas/UsageQuantity"},
+          "materials": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/UsageQuantity"}},
+          "colors": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/UsageQuantity"}}
+        }}
+      }
+    },
     "responses": {
+      "Saved": {
+        "description": "The change was saved.",
+        "content": {"application/json": {"schema": {"type": "object", "required": ["saved"], "properties": {"saved": {"type": "boolean"}}}}}
+      },
+      "Problem": {
+        "description": "The operation could not be completed.",
+        "content": {"application/problem+json": {"schema": {"type": "object", "required": ["status", "code", "detail"], "properties": {
+          "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "code": {"type": "string", "enum": ["spoolman-connect/REQUEST_FAILED","spoolman-connect/BACKUP_CHANGED","spoolman-connect/BACKUP_ENDPOINT","spoolman-connect/BACKUP_FOLDER","spoolman-connect/BACKUP_INVALID","spoolman-connect/BACKUP_LIMIT","spoolman-connect/BACKUP_MATCH","spoolman-connect/BACKUP_PRINTING","spoolman-connect/BACKUP_TRANSFER","spoolman-connect/BOOKING_REVIEW","spoolman-connect/CHANGE_BOOKING_REVIEW","spoolman-connect/INVALID_URL","spoolman-connect/INVALID_WEIGHT","spoolman-connect/INVENTORY_PERMISSION","spoolman-connect/NO_SWITCH_COUNTER","spoolman-connect/PAUSE_REQUIRED","spoolman-connect/SPOOL_IN_USE","spoolman-connect/UNCONFIGURED","spoolman-connect/UPSTREAM"]}, "detail": {"type": "string"}
+        }}}}
+      },
       "Rows": {
         "description": "The requested records.",
         "content": {"application/json": {"schema": {"type": "array", "items": {"type": "object"}}}}

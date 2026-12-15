@@ -22,10 +22,11 @@ import (
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 	"github.com/prusa3d/prusa-connect/sdk/wire"
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
+	"github.com/tomatemozzarella/spoolman-connect/internal/backuptransfer"
 )
 
 const name = "spoolman-connect"
-const version = "0.4.1"
+const version = "0.5.0"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -36,19 +37,35 @@ func (stdio) Read(p []byte) (int, error)  { return os.Stdin.Read(p) }
 func (stdio) Write(p []byte) (int, error) { return os.Stdout.Write(p) }
 func (stdio) Close() error                { return os.Stdin.Close() }
 
+type printerService interface {
+	List(context.Context, deviceapi.ListParams) (deviceapi.Page, error)
+	Get(context.Context, deviceapi.GetParams) (deviceapi.Device, error)
+}
+
+type permissionService interface {
+	Check(context.Context, accessapi.CheckParams) (accessapi.Decision, error)
+}
+
 type module struct {
-	fleet             *deviceapi.Client
-	access            *accessapi.Client
+	fleet             printerService
+	access            permissionService
 	spool             atomic.Pointer[spoolman]
 	printPolicy       atomic.Pointer[printPreferences]
 	dataDirectory     string
 	activeData        string
 	configured        settings
 	preferenceVersion string
-	writes            sync.Mutex
+	writes            sync.RWMutex
+	positionWrites    [64]sync.Mutex
+	storeLocks        assignmentStoreLocks
 	backupWake        chan struct{}
 	backupRun         sync.Mutex
 	verifiedBackup    backupVerification
+	backupDownloads   backuptransfer.Store
+	backupUploads     backuptransfer.Store
+	trackingFeed      trackingFeed
+	trackingWake      chan struct{}
+	endpointWake      chan struct{}
 }
 
 func main() {
@@ -73,7 +90,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	m := &module{fleet: deviceapi.NewClient(conn), access: accessapi.NewClient(conn), backupWake: make(chan struct{}, 1)}
+	m := &module{fleet: deviceapi.NewClient(conn), access: accessapi.NewClient(conn), backupWake: make(chan struct{}, 1),
+		trackingFeed: trackingConnection{conn}, trackingWake: make(chan struct{}, 1), endpointWake: make(chan struct{}, 1)}
 	methods[wirerpc.MethodInfo] = func(context.Context, wirerpc.Call) (any, error) {
 		return routesapi.Describe(wirerpc.Info{Name: name, Version: version, Contract: wirerpc.Contract,
 			Serves: []wirerpc.Method{wirerpc.MethodConfigure}}, openAPI)
@@ -89,6 +107,7 @@ func run() error {
 	methods[routesapi.MethodServe] = routesapi.Serve(m.routes())
 	workers.Go(func() { m.follow(background) })
 	workers.Go(func() { m.followBackups(background) })
+	workers.Go(func() { m.observeEndpoint(background) })
 	err = conn.Serve(ctx)
 	cancelBackground()
 	workers.Wait()
@@ -121,7 +140,7 @@ type printPreferences struct {
 	StatsMode        string `json:"statistics_mode,omitempty"`
 }
 
-func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grants) error {
+func (m *module) configure(ctx context.Context, cfg settings, grants wirerpc.Grants) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	if grants.Data == "" {
@@ -141,8 +160,14 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 		if err := json.Unmarshal(data, &saved); err != nil {
 			return fmt.Errorf("read Spoolman Connect preferences: %w", err)
 		}
+		if saved.SchemaVersion != 0 && saved.SchemaVersion != dataSchemaVersion {
+			return errors.New("unsupported preferences schema version")
+		}
 		saved.Values.URL = cfg.URL
-		saved.Values.BackupFolder = ""
+		if saved.Values.BackupFolder != "" {
+			log.Print("Spoolman event=legacy_backup_folder_ignored")
+			saved.Values.BackupFolder = ""
+		}
 		cfg = saved.Values
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -151,6 +176,27 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 	if err != nil {
 		return err
 	}
+	if s != nil && !s.invalid {
+		if err := s.bindEndpoint(ctx, grants.Data); err != nil {
+			if previous := m.spool.Load(); previous != nil && previous.base != s.base {
+				m.spool.Store(nil)
+			}
+			return err
+		}
+	}
+	if m.dataDirectory == "" {
+		if err := cleanupAssignmentFiles(directory); err != nil {
+			logFailure("assignment_cleanup_failed", err, "")
+		}
+		if err := backuptransfer.Cleanup(grants.Data); err != nil {
+			logFailure("backup_transfer_cleanup_failed", err, "")
+		}
+	}
+	if m.dataDirectory == "" && active != grants.Data {
+		if err := pruneRestoreDirectories(grants.Data, filepath.Base(active)); err != nil {
+			logFailure("restore_cleanup_failed", err, "")
+		}
+	}
 	m.dataDirectory, m.activeData, m.preferenceVersion = grants.Data, active, saved.Version
 	m.publishSettings(cfg, s, policy)
 	return nil
@@ -158,6 +204,9 @@ func (m *module) configure(_ context.Context, cfg settings, grants wirerpc.Grant
 
 // Caller holds the write lock.
 func (m *module) publishSettings(cfg settings, s *spoolman, policy *printPreferences) {
+	if s != nil {
+		s.storeLocks = &m.storeLocks
+	}
 	if previous := m.spool.Load(); previous != nil && s != nil &&
 		!previous.invalid && !s.invalid && previous.base == s.base && previous.directory == s.directory {
 		previous.profiles.Range(func(key, value any) bool {
@@ -168,6 +217,11 @@ func (m *module) publishSettings(cfg settings, s *spoolman, policy *printPrefere
 	m.configured = cfg
 	m.printPolicy.Store(policy)
 	m.spool.Store(s)
+	m.wakeEndpoint()
+	select {
+	case m.trackingWake <- struct{}{}:
+	default:
+	}
 	if cfg.BackupEnabled {
 		select {
 		case m.backupWake <- struct{}{}:
@@ -223,9 +277,6 @@ func runtimeSettings(cfg settings, directory string) (*spoolman, *printPreferenc
 			Timeout:       10 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}}
-	if err := s.loadStatisticsGeneration(); err != nil {
-		return nil, nil, fmt.Errorf("load statistics reset: %w", err)
-	}
 	log.Printf("Spoolman: configured endpoint %s://%s", u.Scheme, u.Host)
 	return s, policy, nil
 }

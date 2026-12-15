@@ -1,8 +1,9 @@
 <script>
+  import SelectMenu from './select-menu.js';
   import { onMount } from 'svelte';
   import ConfirmAction from './confirm-action.js';
   import LogSettings from './log-settings.js';
-  let {host, inventory, tablePreferences, busy = $bindable(false)} = $props();
+  let {host, inventory, tablePreferences, printWarnings, setPrintWarnings, busy = $bindable(false)} = $props();
   const t = (key) => host.t(key);
   const defaults = {
     usage_unit:'g', history_retention:'90', statistics_retention:'365',
@@ -17,13 +18,15 @@
   let status = $state('');
   let confirmation = $state();
   let logOpen = $state(false);
-  let backupText = $state('');
+  let backupSource = $state(null);
   let backupPreview = $state(null);
   let backupFile = $state('');
   let backupStatus = $state('');
   let exportStatus = $state('');
   let filePicker = $state();
   let disabled = $derived(!saved || busy);
+  let section = $state('preferencesAppearance');
+  const sections = ['preferencesAppearance','preferencesPrint','preferencesBooking','backupTitle','preferencesLog'];
   let dirty = $derived(saved && Object.keys(defaults).some((key) => form[key] !== preferenceValue(saved.values[key], defaults[key])));
 
   async function load() {
@@ -83,7 +86,7 @@
     const key = {
       BACKUP_INVALID:'backupInvalid', BACKUP_MATCH:'backupMatch', BACKUP_ENDPOINT:'backupEndpoint',
       BACKUP_SCOPE:'backupScope', BACKUP_CHANGED:'backupChanged', BACKUP_PRINTING:'backupPrinting',
-      BACKUP_LIMIT:'backupTransferLimit',
+      BACKUP_LIMIT:'backupTooLarge', BACKUP_TRANSFER:'backupTransferFailed',
     }[error.code?.split('/').at(-1)];
     return t(key || 'backupFailed');
   }
@@ -93,9 +96,8 @@
     busy = true;
     exportStatus = '';
     try {
-      const {data} = await inventory.backup('export');
-      const bytes = Uint8Array.fromBase64(data);
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const archive = await inventory.downloadBackup();
+      const stream = archive.stream().pipeThrough(new DecompressionStream('gzip'));
       const url = URL.createObjectURL(new Blob([await new Response(stream).arrayBuffer()], {type:'application/json'}));
       const link = document.createElement('a');
       link.href = url;
@@ -112,10 +114,10 @@
     event.currentTarget.value = '';
     if (!file || busy) return;
     backupPreview = null;
-    backupText = '';
+    backupSource = null;
     backupFile = file.name;
     backupStatus = '';
-    if (file.size > 8 * 1024 * 1024) {
+    if (file.size > 64 * 1024 * 1024) {
       backupStatus = t('backupTooLarge');
       return;
     }
@@ -123,36 +125,33 @@
     try {
       const stream = file.stream().pipeThrough(new CompressionStream('gzip'));
       const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-      if (bytes.length > 700 * 1024) {
-        backupStatus = t('backupTransferLimit');
-        return;
-      }
-      backupText = bytes.toBase64();
-      backupPreview = await inventory.backup('preview', {data:backupText});
+      const source = await inventory.uploadBackup(bytes);
+      backupPreview = await inventory.backup('preview', source);
+      backupSource = source;
     } catch (error) {
       backupStatus = backupError(error);
     } finally { busy = false; }
   }
 
   function clearBackup() {
-    backupText = '';
+    backupSource = null;
     backupFile = '';
     backupPreview = null;
   }
 
   async function restore() {
-    if (busy || !backupPreview) return;
+    if (busy || !backupPreview || !backupSource) return;
     busy = true;
     backupStatus = '';
     try {
       if (!await confirmation.ask(t('backupConfirm'))) return;
-      await inventory.backup('restore', {data:backupText, token:backupPreview.token});
+      await inventory.backup('restore', {...backupSource, token:backupPreview.token});
       clearBackup();
       await load();
       backupStatus = t('backupRestored');
     } catch (error) {
       backupStatus = backupError(error);
-      if (error.code === 'spoolman-connect/BACKUP_CHANGED') backupPreview = null;
+      if (['spoolman-connect/BACKUP_CHANGED','spoolman-connect/BACKUP_TRANSFER'].includes(error.code)) backupPreview = null;
     } finally { busy = false; }
   }
 </script>
@@ -163,44 +162,54 @@
   {@render tablePreferences()}
   <p role="status">{status}</p>
   {:else}
-  <fieldset {disabled}>
+  <nav class="settings-sections" aria-label={t('view_settings')}>
+    {#each sections as item (item)}
+      <button type="button" aria-pressed={section === item} onclick={() => section = item}>{t(item)}</button>
+    {/each}
+  </nav>
+  <div class:section-hidden={section !== 'preferencesAppearance'}>
+    {@render tablePreferences()}
+  </div>
+  <fieldset class:section-hidden={section !== 'preferencesPrint'} {disabled}>
     <legend>{t('preferencesPrint')}</legend>
     <label class="toggle"><input type="checkbox" role="switch" bind:checked={form.confirm_spool_before_print} /> {t('preferencesPrintConfirm')}</label>
     <label class="toggle"><input type="checkbox" role="switch" bind:checked={form.preflight_material_warning} /> {t('preferencesPrintMaterial')}</label>
     <label class="toggle"><input type="checkbox" role="switch" bind:checked={form.preflight_spool_suggestions} /> {t('preferencesPrintSuggestions')}</label>
   </fieldset>
-  {@render tablePreferences()}
-  <fieldset {disabled}>
+  <fieldset class:section-hidden={section !== 'preferencesPrint'}>
+    <label class="toggle"><input type="checkbox" role="switch" checked={printWarnings}
+      onchange={(event) => setPrintWarnings(event.currentTarget.checked)} /> {t('showPrintWarnings')}</label>
+  </fieldset>
+  <fieldset class:section-hidden={section !== 'preferencesBooking'} {disabled}>
     <legend>{t('preferencesBooking')}</legend>
     <div class="columns">
       <label class="stack">{t('preferencesUnit')}
-        <select bind:value={form.usage_unit}><option value="g">{t('unitGrams')}</option><option value="mm">{t('unitMillimetres')}</option></select>
+        <SelectMenu label={t('preferencesUnit')} bind:value={form.usage_unit} {disabled}
+          options={[{value:'g',label:t('unitGrams')},{value:'mm',label:t('unitMillimetres')}]} />
       </label>
       <label class="stack">{t('preferencesHistoryRetention')}
-        <select bind:value={form.history_retention}>
-          {#each [30,90,180] as days (days)}<option value={String(days)}>{days} {t('preferencesDays')}</option>{/each}
-          <option value="unlimited">{t('preferencesUnlimited')}</option>
-        </select>
+        <SelectMenu label={t('preferencesHistoryRetention')} bind:value={form.history_retention} {disabled}
+          options={[...[30,90,180].map((days) => ({value:String(days),label:days + ' ' + t('preferencesDays')})),
+          {value:'unlimited',label:t('preferencesUnlimited')} ]} />
       </label>
     </div>
     <label class="toggle"><input type="checkbox" role="switch" bind:checked={form.retry_unconfirmed_bookings} /> {t('preferencesRetry')}</label>
     <p>{t('preferencesRetryHelp')}</p>
   </fieldset>
-  <fieldset {disabled}>
+  <fieldset class:section-hidden={section !== 'preferencesBooking'} {disabled}>
     <legend>{t('view_statistics')}</legend>
     <div class="columns">
       <label class="stack">{t('statsRetention')}
-        <select bind:value={form.statistics_retention}>
-          {#each [30,90,365] as days (days)}<option value={String(days)}>{days} {t('preferencesDays')}</option>{/each}
-          <option value="unlimited">{t('preferencesUnlimited')}</option>
-        </select>
+        <SelectMenu label={t('statsRetention')} bind:value={form.statistics_retention} {disabled}
+          options={[...[30,90,365].map((days) => ({value:String(days),label:days + ' ' + t('preferencesDays')})),
+          {value:'unlimited',label:t('preferencesUnlimited')} ]} />
       </label>
       <label class="stack">{t('statsMode')}
-        <select bind:value={form.statistics_mode}>
-          <option value="visible">{t('statsVisible')}</option>
-          <option value="hidden">{t('statsHideOnly')}</option>
-          <option value="paused">{t('statsStopTracking')}</option>
-        </select>
+        <SelectMenu label={t('statsMode')} bind:value={form.statistics_mode} {disabled} options={[
+          {value:'visible',label:t('statsVisible')},
+          {value:'hidden',label:t('statsHideOnly')},
+          {value:'paused',label:t('statsStopTracking')},
+        ]} />
       </label>
     </div>
     {#if form.statistics_mode !== 'visible'}
@@ -208,7 +217,7 @@
     {/if}
     <button class="reset" type="button" onclick={reset}>{t('statsReset')}</button>
   </fieldset>
-  <fieldset>
+  <fieldset class:section-hidden={section !== 'preferencesLog'}>
     <legend>{t('preferencesLog')}</legend>
     <label class="toggle"><input type="checkbox" role="switch" {disabled} bind:checked={form.log_successful_bookings} /> {t('preferencesLogBookings')}</label>
     <label class="toggle"><input type="checkbox" role="switch" {disabled} bind:checked={form.log_unassigned_usage} /> {t('preferencesLogUnassigned')}</label>
@@ -217,7 +226,7 @@
       {#if logOpen}<LogSettings {host} {inventory} />{/if}
     </details>
   </fieldset>
-  <fieldset {disabled}>
+  <fieldset class:section-hidden={section !== 'backupTitle'} {disabled}>
     <legend>{t('backupTitle')}</legend>
     <p>{t('backupHelp')}</p>
     <div class="backup-block">
@@ -276,6 +285,11 @@
 
 <style>
   .preferences { display:grid; gap:1.55rem; padding:.3rem 0 1rem; }
+  .settings-sections { display:flex; gap:.3rem .9rem; overflow-x:auto; border-bottom:1px solid var(--border,#777); }
+  .settings-sections button { flex:none; white-space:nowrap; border:0; border-radius:0; background:transparent;
+    border-bottom:2px solid transparent; }
+  .settings-sections button[aria-pressed='true'] { border-color:#ef7c45; }
+  .section-hidden { display:none !important; }
   .backup-block { display:grid; gap:.7rem; }
   .backup-block + .backup-block { border-top:1px solid var(--border,#777); padding-top:.85rem; }
   .backup-row { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem 1rem; }
@@ -296,7 +310,7 @@
     gap:.85rem; min-height:2.55rem; padding:.25rem .4rem; border-radius:.35rem; }
   .toggle:hover { background:var(--muted,transparent); }
   .toggle + .toggle { margin-top:-.45rem; }
-  select,button,input:not([type='checkbox']) { padding:.45rem .65rem; border:1px solid var(--border,#777); border-radius:.35rem; }
+  button,input:not([type='checkbox']) { padding:.45rem .65rem; border:1px solid var(--border,#777); border-radius:.5rem; }
   input[role='switch'] { appearance:none; position:relative; flex:none; width:2.3rem; height:1.3rem; margin:0;
     border:1px solid var(--border,#777); border-radius:1rem; background:var(--muted,#555); cursor:pointer; }
   input[role='switch']::before { content:''; position:absolute; width:.82rem; height:.82rem; inset-block-start:.16rem;

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,7 +47,7 @@ func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.Created = time.Now()
-	jsonBackup, err := marshalBackup(b)
+	jsonBackup, err := json.Marshal(b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,6 +177,33 @@ func TestBackupAcceptsMissingCategoriesAndRejectsInvalidUsage(t *testing.T) {
 	}
 }
 
+func TestRestoreCleanupKeepsActiveAndTwoPreviousRestores(t *testing.T) {
+	dir := t.TempDir()
+	for version, name := range map[string]string{"10": "restore-10", "20": "restore-20",
+		"30": "restore-30", "40": "restore-40", "50": "restore-50", "": "unrelated"} {
+		target := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Join(target, "assignments"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if version != "50" {
+			if err := writeJSON(target, preferencesFile, storedPreferences{Version: version}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := pruneRestoreDirectories(dir, "restore-10"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"restore-10", "restore-30", "restore-40", "restore-50", "unrelated"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "restore-20")); !os.IsNotExist(err) {
+		t.Fatalf("old completed restore was retained: %v", err)
+	}
+}
+
 func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -188,11 +216,7 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	for i := range 3 {
 		created := now.Add(time.Hour * time.Duration(i))
 		name := "spoolman-connect-" + created.Format("20060102T150405.000000000Z") + ".json"
-		data, err := marshalBackup(backupData{Format: 1, Created: created})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := writeAutomaticBackup(root, name, data); err != nil {
+		if err := writeAutomaticBackup(root, name, backupData{Format: 1, Created: created}, backupLimit); err != nil {
 			t.Fatal(err)
 		}
 		if !isAutomaticBackup(root, name) {
@@ -204,7 +228,7 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	partial := "spoolman-connect-" + now.Add(24*time.Hour).Format("20060102T150405.000000000Z") + ".json"
-	if err := writeAutomaticBackup(root, partial, []byte(`{"format":1,"created":`)); err != nil {
+	if err := root.WriteFile(partial, []byte(`{"format":1,"created":`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if isAutomaticBackup(root, partial) {
@@ -214,7 +238,7 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	if !verification.valid(root, names[2]) || !verification.valid(root, names[2]) || verification.valid(root, partial) {
 		t.Fatal("unexpected automatic backup verification")
 	}
-	if err := pruneBackupCandidates(root, names, len(names), 2); err != nil {
+	if err := verification.prune(root, names, len(names), 2); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.Stat(names[0]); !os.IsNotExist(err) {
@@ -225,7 +249,7 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := pruneBackupCandidates(root, []string{names[1], names[2], partial}, 1, 1); err != nil {
+	if err := verification.prune(root, []string{names[1], names[2], partial}, 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := root.Stat(names[1]); err != nil {
@@ -233,6 +257,38 @@ func TestBackupRetentionLeavesUnrelatedFiles(t *testing.T) {
 	}
 	if _, err := root.Stat(names[2]); !os.IsNotExist(err) {
 		t.Fatalf("future backup used the only retention slot: %v", err)
+	}
+}
+
+func TestAutomaticBackupDiscardsPartialStream(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	at := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
+	name := "spoolman-connect-" + at.Format("20060102T150405.000000000Z") + ".json"
+	history := make([]bookedUsage, 1024)
+	for i := range history {
+		history[i] = bookedUsage{Name: strings.Repeat("x", 80)}
+	}
+	backup := backupData{Format: 1, Created: at, Assignments: map[string]backupRecord{
+		"record": {State: assignment{History: history}},
+	}}
+	// Exceed the limit after the 32 KiB streaming buffer has flushed.
+	if err := writeAutomaticBackup(root, name, backup, 48<<10); err != errBackupLimit {
+		t.Fatalf("oversized backup returned %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("partial stream left files: %v, %v", entries, err)
+	}
+	if err := writeAutomaticBackup(root, name, backup, backupLimit); err != nil {
+		t.Fatal(err)
+	}
+	if !isAutomaticBackup(root, name) {
+		t.Fatal("retry did not publish a complete backup")
 	}
 }
 
@@ -260,5 +316,39 @@ func TestLegacyBackupFolderCannotRedirectWrites(t *testing.T) {
 	defer root.Close()
 	if _, err := os.Stat(filepath.Join(external, "spoolman-connect-backups")); !os.IsNotExist(err) {
 		t.Fatalf("legacy target was accessed: %v", err)
+	}
+}
+
+func TestStreamedBackupPreservesWireFormatAndLimit(t *testing.T) {
+	at := time.Now().UTC()
+	b := backupData{
+		Format: 1, Created: at, Preferences: portableSettings(settings{}), Statistics: map[string]int64{"statistics-test": 1},
+		ActiveStatistics: "statistics-test", Assignments: map[string]backupRecord{
+			"tool": {Position: &backupPosition{Device: "test", Tool: "0"}, State: assignment{
+				SpoolID: 12, History: []bookedUsage{{SpoolID: 12, Name: "part\n<&>", MM: 30, At: at}},
+				UsageDays: map[string]usageDay{"2026-12-01": {Total: usageTotals{MM: 30}}},
+				Prints:    map[string]openUsage{"job": {Name: "open", MM: 5}},
+			}},
+			"empty": {},
+		},
+	}
+	original, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stream bytes.Buffer
+	if err := streamBackup(&stream, b, len(original)); err != nil {
+		t.Fatal(err)
+	}
+	var restored backupData
+	if err := json.Unmarshal(stream.Bytes(), &restored); err != nil {
+		t.Fatal(err)
+	}
+	normalized, err := json.Marshal(restored)
+	if err != nil || !bytes.Equal(normalized, original) {
+		t.Fatalf("streamed JSON differs from the original: %s (%v)", normalized, err)
+	}
+	if err := streamBackup(io.Discard, b, len(original)-1); err != errBackupLimit {
+		t.Fatalf("unexpected limit result: %v", err)
 	}
 }

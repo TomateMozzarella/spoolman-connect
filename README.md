@@ -95,6 +95,7 @@ Find favorite spools, open spool details and adjust the remaining weight.
 | **Storage → Print** for a file on the Prusa Connect server | Spoolman Connect shows estimated consumption and remaining weight for each reported G-code tool on the selected printer. Warnings are advisory. |
 | **Print** for a file already on the printer, or a start from the printer itself | The print starts without a Spoolman confirmation. The device-file API does not provide per-tool weight estimates. |
 | **Print with Spoolman** for a file already on the printer | By default, asks you to confirm the reported tool assignments. With **Confirm spool before print** disabled, it still asks when an assignment is missing or a booking needs review. |
+| **Prusa Print Queue**, including automatic starts | The queue starts the print on its own. Spoolman Connect tracks the measured usage on the assigned spool. Usage without an assignment stays available for later booking. |
 
 Usage tracking works independently of the print action. Assign the correct spool to each tool and keep Spoolman reachable from Prusa Connect Local. Tracking requires the printer firmware to report a supported extrusion counter. The extension shows the counter status on each tool card.
 
@@ -104,7 +105,7 @@ Open **Spoolman Connect → Settings → Log** and expand **View and export log*
 
 Set **Usage unit** to `g` (default) or `mm` for the interface and new consumption log entries. Grams use the spool's filament diameter and density. Usage without enough information for conversion remains in millimetres. You can turn off successful bookings and unassigned usage messages separately. Booking errors and decisions that need review remain visible.
 
-The **Booking history** tab groups deductions by print and supports search by print or file name, status filters and sorting by date or consumption. Under the gear menu, **Page settings** lets you choose 10, 25, 50, 100 or all rows separately for the inventory and history. Both default to 50. Each choice is saved immediately in the current browser. It starts collecting confirmed, inferred and manually reviewed deductions after the update. Existing open deductions and usage awaiting a spool are also shown. Keep completed entries for `30`, `90` (default), `180` days or `unlimited` in the extension settings. Open items remain available until resolved. If you have checked that a debit is missing, you can book it from its review dialog.
+The **Booking history** tab groups deductions by print and supports search by print or file name, status filters and sorting by date or consumption. Under the gear menu, **Display and spool picker → Page settings** lets you choose 10, 25, 50, 100 or all rows separately for the inventory and history. Both default to 50. Each choice is saved immediately in the current browser. It starts collecting confirmed, inferred and manually reviewed deductions after the update. Existing open deductions and usage awaiting a spool are also shown. Keep completed entries for `30`, `90` (default), `180` days or `unlimited` in the extension settings. Open items remain available until resolved. If you have checked that a debit is missing, you can book it from its review dialog.
 
 The **Statistics** tab shows daily averages and totals for the last 7, 30 and 365 days, plus usage by color and material. Statistics start with this update and count confirmed or manually reviewed deductions; estimated confirmation from a timestamp stays in the booking history. Choose **Add a card** on a Prusa Connect dashboard to place **Filament usage** for a seven-day summary or **Filament trend** for a daily chart and most-used material over the last 30 days.
 
@@ -120,9 +121,15 @@ When opening the connection to Spoolman fails, the extension keeps the unsent de
 
 Open the gear menu and go to **Data backups**. Export a JSON file from the source, set the Spoolman URL on the destination and connect the same printers. An export includes records for printers visible to the signed-in user. To restore, that user needs permission to operate every printer in the backup, and each printer must report the original tool or slot. Keep the same spool IDs in Spoolman. The restore preview lists the saved and destination record counts and pending deductions. Confirm to replace the backed-up positions and portable extension settings. Other positions keep their existing data. Older backups containing records that cannot be matched to an available printer are rejected. A restored unresolved deduction requires manual review, and extrusion counters establish a fresh baseline.
 
-Backups include spool assignments, booking history, statistics and extension preferences. Keep separate backups of the Spoolman inventory and the Connect Local host configuration. Backups can contain print names and printer identifiers. The destination keeps its own Spoolman URL and automatic backup schedule. A backup can contain up to 8 MiB of JSON. Browser transfers additionally require the compressed data to fit within 700 KiB.
+Backups include spool assignments, booking history, statistics and extension preferences. Keep separate backups of the Spoolman inventory and the Connect Local host configuration. Backups can contain print names and printer identifiers. The destination keeps its own Spoolman URL and automatic backup schedule. Automatic and browser backups support up to 64 MiB of JSON. Larger browser transfers are split into chunks without dropping history. The module recommends a 512 MiB process memory budget for working with large backups. If the archive exceeds the 64 MiB limit, the backup fails without changing existing data. Two previous completed restores are retained alongside the active one.
 
-Automatic backups are optional and default to every 24 hours with seven copies once enabled. The extension writes to a dedicated `spoolman-connect-backups` subdirectory inside its data directory while Connect Local is running.
+When the same Spoolman inventory moves to a new address, change the URL in the host settings. Spoolman Connect compares the spool IDs and registration times it recorded at the previous address. If the inventory matches and the assignments can be verified, it keeps the existing assignments, history and statistics, including positions for printers that are offline. Outstanding deductions from the previous address remain available for review. The previous address can be offline during the change.
+
+The extension needs to have read the original inventory at least once with this version before the URL changes. A deleted unused spool does not prevent migration if some inventory still matches and the extension can verify every active assignment and pending deduction. An inventory that cannot be identified opens with separate assignments and leaves the previous data available under its original address. Export and restore remain available for moves involving a different inventory, missing assigned spools or a server that omits spool registration times.
+
+When changing the address of the same Spoolman instance, export the extension data before changing the address, then preview and restore the backup after changing it. Check the mapped printers, tools and spool IDs before confirming the restore. Connect Local keeps the active restored data and the two most recent previous completed restores. Older completed restore folders are cleaned up on startup.
+
+Automatic backups are optional and default to every 24 hours with seven copies once enabled. Connect Local stores them in `spoolman-connect-backups` inside the extension's assigned data directory. After upgrading from a version that accepted a custom destination, new backups use the extension directory. Earlier backups can still be imported from their original location.
 
 ## Switching from a local installation to the Marketplace
 
@@ -144,7 +151,7 @@ Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL re
 **Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.4.1 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.4.1.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.4.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.4.0.tar.gz -approve
 ```
 
 On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
@@ -153,7 +160,7 @@ For the official Docker image, the example assumes the container is named `prusa
 
 ```sh
 docker cp spoolman-connect-0.3.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.3.0.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.4.1 -config /config/config.yaml -from /tmp/spoolman-connect-0.4.1.tar.gz -approve
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.4.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.4.0.tar.gz -approve
 docker restart prusa_connect
 ```
 
@@ -182,8 +189,22 @@ For Docker, run the command inside the container using `/prusa_connect` and your
 
 </details>
 
-## Release notes and license
+## Release notes
 
 See the [changelog](CHANGELOG.md) for changes in each version.
+
+## Build from source
+
+From the repository root, clone the Prusa Connect revision used by the release workflow, then build and test with Go and Node.js.
+
+```sh
+node scripts/setup-sdk.mjs
+go test ./...
+npm ci --prefix ui
+node --test ui/filament.test.mjs ui/print.test.mjs
+npm run build --prefix ui
+```
+
+## License
 
 Spoolman Connect is available under the [MIT License](LICENSE). The bundled Prusa SDK and the spool SVGs from Prusa's Materials extension are covered by the [Prusa license terms](PRUSA-CONNECT-LICENSE). Developed with help from OpenAI Codex.

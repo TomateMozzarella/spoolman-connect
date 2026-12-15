@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -13,8 +11,9 @@ import (
 const preferencesFile = "preferences.json"
 
 type storedPreferences struct {
-	Version string   `json:"version"`
-	Values  settings `json:"values"`
+	SchemaVersion int      `json:"schema_version,omitempty"`
+	Version       string   `json:"version"`
+	Values        settings `json:"values"`
 }
 
 func nextPreferenceVersion(current string) string {
@@ -24,33 +23,39 @@ func nextPreferenceVersion(current string) string {
 
 func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 	if !m.canEditInventory(r) {
-		problem(w, http.StatusForbidden, "Für die Erweiterungseinstellungen fehlt die Berechtigung.")
+		problem(w, http.StatusForbidden, "Permission to configure the extension is required.")
+		return
+	}
+	if r.Method == http.MethodGet {
+		m.writes.RLock()
+		current, version, directory := m.configured, m.preferenceVersion, m.dataDirectory
+		m.writes.RUnlock()
+		if directory == "" {
+			problem(w, http.StatusServiceUnavailable, "The data directory is not available yet.")
+			return
+		}
+		current.URL = ""
+		jsonResponse(w, storedPreferences{Version: version, Values: current})
+		return
+	}
+	var next storedPreferences
+	if !decodeJSON(w, r, 4096, &next) || !validPreferences(next.Values) ||
+		(next.SchemaVersion != 0 && next.SchemaVersion != dataSchemaVersion) {
+		problem(w, http.StatusBadRequest, "Invalid settings.")
 		return
 	}
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	if m.dataDirectory == "" {
-		problem(w, http.StatusServiceUnavailable, "Das Datenverzeichnis ist noch nicht verfügbar.")
-		return
-	}
-	if r.Method == http.MethodGet {
-		current := m.configured
-		current.URL = ""
-		jsonResponse(w, storedPreferences{Version: m.preferenceVersion, Values: current})
-		return
-	}
-	var next storedPreferences
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&next); err != nil || decoder.Decode(new(any)) != io.EOF || !validPreferences(next.Values) {
-		problem(w, http.StatusBadRequest, "Ungültige Einstellungen.")
+		problem(w, http.StatusServiceUnavailable, "The data directory is not available yet.")
 		return
 	}
 	if next.Version != m.preferenceVersion {
-		problem(w, http.StatusPreconditionFailed, "Die Einstellungen wurden in der Zwischenzeit geändert.")
+		problem(w, http.StatusPreconditionFailed, "The settings were changed. Reload them before saving.")
 		return
 	}
 	next.Version = nextPreferenceVersion(m.preferenceVersion)
+	next.SchemaVersion = dataSchemaVersion
 	cfg := next.Values
 	cfg.URL = m.configured.URL
 	if cfg.BackupEnabled {
@@ -68,7 +73,7 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			logFailure("backup_failed", err, "stage=folder")
-			codedProblem(w, 422, "BACKUP_FOLDER", "Der Backup-Ordner ist nicht verfügbar.")
+			codedProblem(w, 422, "BACKUP_FOLDER", "The backup folder is unavailable.")
 			return
 		}
 	}
@@ -77,14 +82,18 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 		active = m.dataDirectory
 	}
 	s, policy, err := runtimeSettings(cfg, filepath.Join(active, "assignments"))
+	if previous := m.spool.Load(); err == nil && previous != nil && s != nil && !s.invalid {
+		s.keySeed, s.connectionID = previous.keySeed, previous.connectionID
+		err = s.loadStatisticsGeneration()
+	}
 	if err != nil {
 		logFailure("preferences_failed", err, "stage=prepare")
-		problem(w, http.StatusServiceUnavailable, "Die Einstellungen konnten nicht vorbereitet werden.")
+		problem(w, http.StatusServiceUnavailable, "The settings could not be prepared.")
 		return
 	}
 	if err := writeJSON(active, preferencesFile, next); err != nil {
 		logFailure("preferences_failed", err, "stage=save")
-		problem(w, http.StatusServiceUnavailable, "Die Einstellungen konnten nicht gespeichert werden.")
+		problem(w, http.StatusServiceUnavailable, "The settings could not be saved.")
 		return
 	}
 	m.preferenceVersion = next.Version

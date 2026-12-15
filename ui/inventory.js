@@ -1,5 +1,7 @@
 import { defaultPickerLayout } from './filament.js';
 
+const backupChunkSize = 512 * 1024;
+
 export function createInventory(host) {
   let snapshot = { rows: [], spools: [], loading: true, connection: '', positionsError: false, upstream: false, usageUnit: 'g', statisticsMode: '' };
   const favoriteKey = 'spoolman-connect:favorites:' + host.namespace;
@@ -37,6 +39,7 @@ export function createInventory(host) {
   let pending;
   let lastAttempt = 0;
   let statisticsPending;
+  let printerStatisticsPending;
   let versionPending;
   const listeners = new Set();
 
@@ -46,13 +49,20 @@ export function createInventory(host) {
   }
 
   function call(resource, body, spoolId) {
+    const positionOperation = {
+      'positions/assignment': ['set-spoolman-assignment', 'PUT'],
+      'positions/bookings': ['book-spoolman-usage', 'POST'],
+      'positions/pending/acknowledge': ['acknowledge-spoolman-booking', 'POST'],
+      'positions/pending/retry': ['retry-spoolman-booking', 'POST'],
+    }[resource];
     const operation = {
-      id: spoolId ? 'edit-spoolman-spool' : body ? 'change-spoolman-position' : {
+      id: spoolId ? 'edit-spoolman-spool' : positionOperation?.[0] ?? (body ? 'change-spoolman-position' : {
         spools: 'list-spoolman-spools', positions: 'list-spoolman-positions', 'print-policy': 'spoolman-print-policy',
         'inventory-policy': 'spoolman-inventory-policy',
         'usage-statistics': 'spoolman-usage-statistics',
-      }[resource],
-      method: spoolId ? 'PATCH' : body ? 'POST' : 'GET',
+        'usage-statistics/by-printer': 'spoolman-printer-usage-statistics',
+      }[resource]),
+      method: spoolId ? 'PATCH' : positionOperation?.[1] ?? (body ? 'POST' : 'GET'),
       path: `/api/v1/modules/${host.namespace}/${resource}${spoolId ? `/${spoolId}` : ''}`,
       response: 'json',
       anonymous: false,
@@ -103,10 +113,17 @@ export function createInventory(host) {
 
   async function save(row, spool, resolve, book = false, print = '', source, retry = false) {
     try {
-      await call('positions', { device: row.device, tool: row.tool, spool_id: spool, resolve, book, print,
-        version: row.version, assignment_version: row.assignment_version, source, retry });
+      const position = {device:row.device, tool:row.tool, version:row.version};
+      if (resolve) {
+        await call('positions/pending/' + (retry ? 'retry' : 'acknowledge'), position);
+      } else if (book) {
+        await call('positions/bookings', {...position, spool_id:spool, print});
+      } else {
+        await call('positions/assignment', {...position, spool_id:spool, assignment_version:row.assignment_version, source});
+      }
       if (!host.signal.aborted) channel?.postMessage('changed');
       void refreshStatistics();
+      if (snapshot.printerStatistics) void refreshPrinterStatistics();
     } finally {
       if (pending) await pending;
       await refresh();
@@ -124,7 +141,7 @@ export function createInventory(host) {
     let failures = 0;
     for (const row of rows) {
       try {
-        await call('positions', { device: row.device, tool: row.tool, spool_id: 0, resolve: false,
+        await call('positions/assignment', { device: row.device, tool: row.tool, spool_id: 0,
           version: row.version, assignment_version: row.assignment_version });
       } catch {
         failures++;
@@ -167,7 +184,8 @@ export function createInventory(host) {
       response:'json', anonymous:false,
     }, {}, host.signal).then(async () => {
       await statisticsPending;
-      return refreshStatistics();
+      await printerStatisticsPending;
+      return Promise.all([refreshStatistics(), ...(snapshot.printerStatistics ? [refreshPrinterStatistics()] : [])]);
     });
   }
 
@@ -179,8 +197,17 @@ export function createInventory(host) {
     return statisticsPending;
   }
 
+  function refreshPrinterStatistics() {
+    printerStatisticsPending ??= call('usage-statistics/by-printer').then(
+      (printerStatistics) => publish({printerStatistics, printerStatisticsFailed: false}),
+      () => publish({printerStatisticsFailed: true}),
+    ).finally(() => { printerStatisticsPending = undefined; });
+    return printerStatisticsPending;
+  }
+
   function refreshDashboard() {
-    return Promise.all([refresh(), refreshStatistics(), refreshVersion()]);
+    return Promise.all([refresh(), refreshStatistics(), refreshVersion(),
+      ...(snapshot.printerStatistics ? [refreshPrinterStatistics()] : [])]);
   }
 
   function refreshVersion() {
@@ -220,6 +247,32 @@ export function createInventory(host) {
     return result;
   }
 
+  async function downloadBackup() {
+    const {data, transfer, size} = await backup('export');
+    if (data) return new Blob([Uint8Array.fromBase64(data)]);
+    const parts = [];
+    for (let offset = 0; offset < size;) {
+      const part = await backup('transfer', {transfer, offset});
+      const bytes = Uint8Array.fromBase64(part.data);
+      if (bytes.length !== Math.min(size - offset, backupChunkSize)) throw new Error('Incomplete backup transfer');
+      parts.push(bytes);
+      offset += bytes.length;
+    }
+    if (!parts.length) throw new Error('Empty backup transfer');
+    return new Blob(parts);
+  }
+
+  async function uploadBackup(bytes) {
+    if (bytes.length <= backupChunkSize) return {data:bytes.toBase64()};
+    const {transfer} = await backup('transfer', {size:bytes.length});
+    for (let offset = 0; offset < bytes.length; offset += backupChunkSize) {
+      const part = bytes.subarray(offset, offset + backupChunkSize);
+      const {received} = await backup('transfer', {transfer, offset, data:part.toBase64()});
+      if (received !== offset + part.length) throw new Error('Incomplete backup upload');
+    }
+    return {upload:transfer};
+  }
+
   let eventTimer;
   function refreshSoon() {
     if (eventTimer || host.signal.aborted) return;
@@ -256,7 +309,7 @@ export function createInventory(host) {
   const timer = setInterval(refresh, 30000);
   host.signal.addEventListener('abort', () => { clearInterval(timer); clearTimeout(eventTimer); channel?.close(); }, {once:true});
   return {
-    toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup,
+    toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);

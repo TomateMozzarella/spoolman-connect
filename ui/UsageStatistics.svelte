@@ -1,4 +1,5 @@
 <script>
+  import SelectMenu from './select-menu.js';
   import { onMount } from 'svelte';
   import { colourGroup } from './filament.js';
 
@@ -8,7 +9,10 @@
   const number = new Intl.NumberFormat(undefined, {maximumFractionDigits: 2});
   const percent = new Intl.NumberFormat(undefined, {style:'percent', maximumFractionDigits:1});
   const shortDate = new Intl.DateTimeFormat(undefined, {day:'numeric', month:'short', timeZone:'UTC'});
-  let data = $state({});
+  let aggregate = $state({});
+  let printers = $state([]);
+  let printer = $state('');
+  let data = $derived(printer ? printers.find((option) => option.id === printer)?.days ?? {} : aggregate);
   let units = $state('g');
   let mode = $state('');
   let materialPercent = $state(false);
@@ -60,15 +64,23 @@
     });
   }
 
-  const refresh = () => inventory.refreshStatistics();
+  const refresh = () => variant === 'page' ? inventory.refreshPrinterStatistics() : inventory.refreshStatistics();
 
   onMount(() => {
     const unsubscribe = inventory.subscribe((snapshot) => {
       units = snapshot.usageUnit;
       mode = snapshot.statisticsMode;
-      data = snapshot.statistics ?? {};
-      failed = snapshot.statisticsFailed === true;
-      loaded = snapshot.statisticsFailed !== undefined;
+      if (variant === 'page') {
+        aggregate = snapshot.printerStatistics?.total ?? {};
+        printers = snapshot.printerStatistics?.printers ?? [];
+        if (printer && !printers.some(({id}) => id === printer)) printer = '';
+        failed = snapshot.printerStatisticsFailed === true;
+        loaded = snapshot.printerStatisticsFailed !== undefined;
+      } else {
+        aggregate = snapshot.statistics ?? {};
+        failed = snapshot.statisticsFailed === true;
+        loaded = snapshot.statisticsFailed !== undefined;
+      }
     });
     void refresh();
     const timer = setInterval(refresh, 30000);
@@ -146,6 +158,10 @@
     {/if}
     {@render timeline(trend(cardPeriod.days), variant === 'compact')}
   {:else}
+    <div class="printer-filter">
+      <SelectMenu label={t('printer')} bind:value={printer} fit height="calc(1lh + .7rem + 2px)"
+        options={[{value:'',label:t('statsAllPrinters')}, ...printers.map((option) => ({value:option.id,label:option.name || option.id}))]} />
+    </div>
     <div class="overview">
       {#each summaries as {days, total} (days)}
         <section>
@@ -164,13 +180,8 @@
     </section>
     <div class="chart-head">
       <h2>{t('statsBreakdown')}</h2>
-      <div class="breakdown-controls">
-        <label>{t('statsPeriod')}
-          <select bind:value={period}>
-            {#each periods as days (days)}<option value={days}>{t('statsPeriod' + days)}</option>{/each}
-          </select>
-        </label>
-      </div>
+      <SelectMenu label={t('statsPeriod')} bind:value={period} fit height="calc(1lh + .7rem + 2px)"
+        options={periods.map((days) => ({value:days,label:t('statsPeriod' + days)}))} />
     </div>
     <div class="charts">
       {@render chart(t('statsMaterials'), selected.materials, false, materialPercent, (percentMode) => materialPercent = percentMode)}
@@ -180,19 +191,18 @@
 </section>
 
 <style>
+  .printer-filter { display:flex; justify-content:flex-end; margin-bottom:.75rem; }
   h2,h3,p { margin: 0; }
   h2 { font-size: 1.05rem; }
   h3 { font-size: .95rem; }
   .overview,.charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:.8rem; }
-  .overview section,.chart { display:grid; gap:.65rem; padding:1rem; border:1px solid var(--border,#777); border-radius:.65rem; background:var(--surface, transparent); }
+  .overview section,.chart { display:grid; gap:.65rem; padding:1rem; border:1px solid var(--border,#777); border-radius:.75rem; background:var(--surface, transparent); }
   .overview section { border-top:2px solid #e78351; }
   .chart-head,.chart-toolbar,.line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.5rem; }
   .chart-head { margin:1.2rem 0 .65rem; }
   .chart-toolbar { min-height:2rem; }
-  .chart-head select { padding:.35rem; }
-  .breakdown-controls { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
   .unit-toggle { display:grid; place-items:center; box-sizing:border-box; width:2.35rem; height:2.35rem; padding:0;
-    border-radius:.35rem; background:transparent; color:inherit; border:1px solid var(--border,#777); cursor:pointer; font-weight:600; }
+    border-radius:.5rem; background:transparent; color:inherit; border:1px solid var(--border,#777); cursor:pointer; font-weight:600; }
   .unit-toggle:focus-visible { outline:2px solid #f47e45; outline-offset:2px; }
   .quantity { font-size:1.6rem; font-variant-numeric:tabular-nums; }
   .chart ul { list-style:none; margin:0; padding:0; display:grid; gap:.65rem; }
@@ -207,7 +217,7 @@
   .card-metrics div { display:grid; gap:.15rem; }
   .card-metrics div + div { text-align:end; }
   .icon-link { display:grid; place-items:center; width:1.75rem; height:1.75rem;
-    color:inherit; border:1px solid var(--border,#777); border-radius:.35rem; text-decoration:none; flex:none; }
+    color:inherit; border:1px solid var(--border,#777); border-radius:.5rem; text-decoration:none; flex:none; }
   .icon-link span { opacity:1; font-size:1.05rem; }
   .icon-link:hover { border-color:#f47e45; color:#f47e45; }
   .trend-panel { margin-top:.85rem; }

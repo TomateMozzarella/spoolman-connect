@@ -7,28 +7,12 @@ import (
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/tomatemozzarella/spoolman-connect/internal/booking"
 )
 
-type debitAttempt struct {
-	At               time.Time  `json:"at"`
-	LastUsed         *time.Time `json:"last_used,omitempty"`
-	Retried          bool       `json:"retried,omitempty"`
-	Reason           string     `json:"reason,omitempty"`
-	Checked          bool       `json:"checked,omitempty"`
-	UsedSinceAttempt bool       `json:"used_since_attempt,omitempty"`
-}
-
-type bookedUsage struct {
-	Job     string    `json:"job,omitempty"`
-	Name    string    `json:"name,omitempty"`
-	SpoolID int       `json:"spool_id"`
-	MM      float64   `json:"mm"`
-	Grams   float64   `json:"grams,omitempty"`
-	At      time.Time `json:"at"`
-	State   string    `json:"state"`
-	Retried bool      `json:"retried,omitempty"`
-	Reason  string    `json:"reason,omitempty"`
-}
+type debitAttempt = booking.Attempt
+type bookedUsage = booking.Entry
 
 func (a assignment) debitSpool() int {
 	if a.PendingSpool > 0 {
@@ -43,7 +27,7 @@ func (s *spoolman) completeBooking(a assignment, state string) assignment {
 		a.UsageDays = nil
 		a.StatsGeneration = generation
 	}
-	if state != "assumed" && s.statsMode != "paused" {
+	if s.statsMode != "paused" {
 		a.addUsageDay(time.Now(), s.usageProfile(a.debitSpool()), s.statsRetention)
 	}
 	resolved := a.recordBooking(state, s.grams(a.debitSpool(), a.Pending))
@@ -71,21 +55,7 @@ func (a assignment) recordBooking(state string, grams float64) assignment {
 	if entry.Retried {
 		entry.Reason = a.Attempt.Reason
 	}
-	history := slices.Clone(a.History)
-	for i, old := range history {
-		if entry.Job != "" && entry.Job == old.Job && entry.SpoolID == old.SpoolID &&
-			entry.State == old.State && entry.Retried == old.Retried && entry.Reason == old.Reason {
-			entry.MM += old.MM
-			if old.Grams > 0 && entry.Grams > 0 {
-				entry.Grams += old.Grams
-			} else {
-				entry.Grams = 0
-			}
-			history = slices.Delete(history, i, i+1)
-			break
-		}
-	}
-	a.History = append(history, entry)
+	a.History = booking.Merge(a.History, entry)
 	a.Pending, a.PendingSpool, a.PendingReason = 0, 0, ""
 	a.PendingPrint, a.Attempt = openUsage{}, nil
 	a.DialFailures, a.NextAttempt = 0, time.Time{}
@@ -129,7 +99,7 @@ func (s *spoolman) retryReviewedBooking(ctx context.Context, key string, a assig
 		return err
 	}
 	log.Printf("Spoolman event=manual_retry spool=%d usage=%q reason=%q", a.debitSpool(), s.usageLabel(a.debitSpool(), a.Pending), reason)
-	return s.sendBooking(ctx, key, a)
+	return s.sendBooking(context.WithoutCancel(ctx), key, a)
 }
 
 // The write lock serializes recovery and manual acknowledgement.

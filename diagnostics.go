@@ -10,6 +10,8 @@ import (
 	"log"
 	"net"
 	"os"
+
+	"github.com/tomatemozzarella/spoolman-connect/internal/spoolmanapi"
 )
 
 // Log stable classifications without including URLs, paths, or response bodies.
@@ -18,8 +20,8 @@ func logFailure(event string, err error, details string, args ...any) {
 }
 
 func failureReason(err error) string {
-	var upstream spoolmanHTTPError
-	var response spoolmanDecodeError
+	var upstream spoolmanapi.HTTPError
+	var response spoolmanapi.DecodeError
 	var address *net.DNSError
 	var network *net.OpError
 	var certificate *tls.CertificateVerificationError
@@ -30,7 +32,7 @@ func failureReason(err error) string {
 	var link *os.LinkError
 	switch {
 	case errors.As(err, &upstream):
-		return fmt.Sprintf("reason=upstream_http status=%d", upstream.status)
+		return fmt.Sprintf("reason=upstream_http status=%d", upstream.Status)
 	case errors.Is(err, context.Canceled):
 		return "reason=canceled"
 	case errors.As(err, &address):

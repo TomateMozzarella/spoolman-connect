@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
@@ -42,6 +43,8 @@ type openUsage struct {
 }
 
 type assignment struct {
+	SchemaVersion   int                  `json:"schema_version,omitempty"`
+	ConnectionID    string               `json:"connection_id,omitempty"`
 	SpoolID         int                  `json:"spool_id"`
 	Baseline        *reading             `json:"baseline,omitempty"`
 	Pending         float64              `json:"pending_mm,omitempty"`
@@ -119,7 +122,7 @@ func readingFor(tool *connectorapi.Tool) *reading {
 }
 
 func assignmentKey(s *spoolman, device, tool string) string {
-	sum := sha256.Sum256([]byte(s.base + "\x00" + device + "\x00" + tool))
+	sum := sha256.Sum256([]byte(s.seed() + "\x00" + device + "\x00" + tool))
 	return fmt.Sprintf("%x.json", sum)
 }
 
@@ -157,42 +160,30 @@ func positions(d deviceapi.Device) []*connectorapi.Tool {
 	return tools
 }
 
-func (m *module) follow(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if s := m.spool.Load(); s != nil && !s.invalid {
-				m.sample(ctx, s)
-			}
-		}
-	}
-}
-
-func (m *module) sample(ctx context.Context, s *spoolman) {
-	started := time.Now().UnixNano()
-	listCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	devices, err := m.devices(listCtx, "")
-	cancel()
-	if err != nil {
-		logFailure("device_list_failed", err, "source=tracking")
-		return
-	}
+func (m *module) samplePositions(ctx context.Context, s *spoolman, devices []deviceapi.Device, started int64) {
+	var workers sync.WaitGroup
+	parallel := make(chan struct{}, 4)
+	defer workers.Wait()
 	for _, d := range devices {
+		if d.Retired {
+			continue
+		}
 		for _, tool := range positions(d) {
-			if ctx.Err() != nil {
+			select {
+			case parallel <- struct{}{}:
+			case <-ctx.Done():
 				return
 			}
 			var r *reading
 			if d.Connected {
 				r = jobReading(d, tool)
 			}
-			if err := m.track(ctx, s, d.ID, string(tool.ID), r, started); err != nil && !errors.Is(err, errBookingQueued) {
-				logFailure("tracking_failed", err, "device=%q tool=%q assignment=%q", d.ID, tool.ID, assignmentKey(s, d.ID, string(tool.ID)))
-			}
+			workers.Go(func() {
+				defer func() { <-parallel }()
+				if err := m.track(ctx, s, d.ID, string(tool.ID), r, started); err != nil && !errors.Is(err, errBookingQueued) {
+					logFailure("tracking_failed", err, "device=%q tool=%q assignment=%q", d.ID, tool.ID, assignmentKey(s, d.ID, string(tool.ID)))
+				}
+			})
 		}
 	}
 }
@@ -276,15 +267,15 @@ func samePrint(a, b *printReading) bool {
 }
 
 func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r *reading, started int64) error {
-	m.writes.Lock()
-	defer m.writes.Unlock()
+	key := assignmentKey(s, device, tool)
+	unlock := m.lockPosition(key)
+	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if m.spool.Load() != s {
 		return nil
 	}
-	key := assignmentKey(s, device, tool)
 	a, err := s.load(key)
 	if err != nil || a.Assigned > started {
 		return err
@@ -346,6 +337,8 @@ func (s *spoolman) finishBooking(ctx context.Context, key string, a assignment) 
 
 func (s *spoolman) sendBooking(ctx context.Context, key string, a assignment) error {
 	target := a.debitSpool()
+	unlock := s.lockSpool(target)
+	defer unlock()
 	if err := s.use(ctx, target, a.Pending); err != nil {
 		a.PendingReason = "unconfirmed"
 		nextAttempt := ""
@@ -370,6 +363,11 @@ func (s *spoolman) sendBooking(ctx context.Context, key string, a assignment) er
 			return errBookingQueued
 		}
 		return err
+	}
+	if _, cached := s.profiles.Load(target); !cached && s.statsMode != "paused" {
+		if _, err := s.bookingRoll(ctx, target); err != nil {
+			logFailure("booking_profile_unavailable", err, "spool=%d", target)
+		}
 	}
 	resolved := s.completeBooking(a, "confirmed")
 	if err := s.save(key, resolved); err != nil {

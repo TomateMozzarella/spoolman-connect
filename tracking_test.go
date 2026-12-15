@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/maphash"
 	"io"
 	"maps"
 	"net/http"
@@ -24,6 +25,10 @@ func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
 	received := map[string]float64{}
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
 		var body struct {
 			Length float64 `json:"use_length"`
 		}
@@ -76,6 +81,57 @@ func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
 	}
 }
 
+func TestSlowDebitDoesNotBlockAnotherPrinter(t *testing.T) {
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	defer close(unblock)
+	s := &spoolman{base: "http://spoolman", directory: t.TempDir(), client: &http.Client{
+		Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+			if strings.Contains(req.URL.Path, "/11/") {
+				close(started)
+				select {
+				case <-unblock:
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(""))}, nil
+		}),
+	}}
+	m := &module{}
+	m.publishSettings(settings{}, s, &printPreferences{})
+	first := "primary"
+	second := "secondary"
+	shard := func(device string) uint64 {
+		return maphash.String(positionLockSeed, assignmentKey(s, device, "0")) % uint64(len(m.positionWrites))
+	}
+	for shard(second) == shard(first) {
+		second += "x"
+	}
+	for device, id := range map[string]int{first: 11, second: 22} {
+		if err := s.save(assignmentKey(s, device, "0"), assignment{SpoolID: id, Baseline: &reading{MM: 100, Epoch: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- m.track(ctx, s, first, "0", &reading{MM: 110, Epoch: 1}, time.Now().UnixNano()) }()
+	defer func() { cancel(); <-firstDone }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("first debit did not start")
+	}
+	if err := m.track(ctx, s, second, "0", &reading{MM: 115, Epoch: 1}, time.Now().UnixNano()); err != nil {
+		t.Fatalf("second printer waited for the blocked debit: %v", err)
+	}
+	other, err := s.load(assignmentKey(s, second, "0"))
+	if err != nil || len(other.History) != 1 || other.History[0].MM != 15 {
+		t.Fatalf("second printer did not finish its booking: %+v, %v", other, err)
+	}
+}
+
 func TestFeederReportsSlotsInsteadOfParent(t *testing.T) {
 	tools := positions(deviceapi.Device{State: map[string]json.RawMessage{
 		connectorapi.ToolPath("0", connectorapi.FeederSlotCount): json.RawMessage("2"),
@@ -98,9 +154,40 @@ func TestPrintCancellationPreservesFinalExtrusion(t *testing.T) {
 	}
 }
 
+func TestQueuedPrintsKeepMeasuredUsageSeparate(t *testing.T) {
+	for _, spoolID := range []int{0, 58} {
+		s := &spoolman{}
+		var a assignment
+		a.SpoolID = spoolID
+		for i, job := range []string{"queued-first", "queued-second"} {
+			start := float64(i) * 40
+			a, _ = advance(a, &reading{MM: start, Epoch: 1, Job: &printReading{ID: job, Name: "Part", Active: true, Started: int64(i + 1)}})
+			a, _ = advance(a, &reading{MM: start + 40, Epoch: 1, Job: &printReading{ID: job, Name: "Part", Active: false}})
+			if spoolID != 0 {
+				if a.Pending != 40 {
+					t.Fatalf("expected 40 measured millimetres for %s, got %+v", job, a)
+				}
+				a = s.completeBooking(a, "confirmed")
+			}
+			if _, changed := advance(a, &reading{MM: start + 40, Epoch: 1, Job: &printReading{ID: job, Name: "Part", Active: false}}); changed {
+				t.Fatal("duplicate observation changed the booking")
+			}
+		}
+		if spoolID == 0 && (len(a.Prints) != 2 || a.Prints["1"].MM != 40 || a.Prints["2"].MM != 40) {
+			t.Fatalf("lost unassigned usage for two queued jobs: %+v", a.Prints)
+		}
+		if spoolID != 0 && (len(a.History) != 2 || a.History[0].Job == a.History[1].Job) {
+			t.Fatalf("queued jobs were not recorded separately: %+v", a.History)
+		}
+	}
+}
+
 func TestPendingDebitPreservesLaterContinuousExtrusion(t *testing.T) {
 	var sent []float64
 	client := &http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodGet {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
 		var payload struct {
 			Length float64 `json:"use_length"`
 		}
@@ -379,7 +466,7 @@ func TestManualBookingKeepsCurrentSpoolAndLeavesUncertainDebitForReview(t *testi
 					r.Method != http.MethodPut || r.URL.Path != "/api/v1/spool/17/use" {
 					t.Errorf("unexpected debit: %s %s %v (%v)", r.Method, r.URL.Path, body, err)
 				}
-				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"id":17,"filament":{"material":"PLA","diameter":1.75,"density":1.24}}`))}, nil
 			})}
 			s := &spoolman{base: "http://spoolman", directory: t.TempDir(), client: client}
 			key := assignmentKey(s, "printer", "0")
@@ -392,6 +479,7 @@ func TestManualBookingKeepsCurrentSpoolAndLeavesUncertainDebitForReview(t *testi
 			}
 			got, err := s.load(key)
 			want := intent
+			want.SchemaVersion = dataSchemaVersion
 			if status == http.StatusOK {
 				want.Pending, want.PendingSpool, want.Version = 0, 0, 2
 				if len(got.History) != 1 || got.History[0].SpoolID != 17 || got.History[0].MM != 75 ||
@@ -468,5 +556,32 @@ func TestReadMultipleTools(t *testing.T) {
 	tools := positions(deviceapi.Device{State: state})
 	if len(tools) != 2 || readingFor(tools[0]).MM != 142.5 || readingFor(tools[1]).Epoch != 8 {
 		t.Fatalf("unexpected tool list: %#v", tools)
+	}
+}
+
+func TestConfirmedDebitRecoversMissingProfileAfterRestart(t *testing.T) {
+	var methods []string
+	s := &spoolman{base: "http://spoolman", directory: t.TempDir(), client: &http.Client{
+		Transport: testTransport(func(req *http.Request) (*http.Response, error) {
+			methods = append(methods, req.Method)
+			if req.Method == http.MethodPut {
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+				`{"id":28,"filament":{"material":"PLA","color_hex":"FF0000","diameter":1.75,"density":1.24}}`))}, nil
+		}),
+	}}
+	key := assignmentKey(s, "printer", "0")
+	a := assignment{SpoolID: 28, Pending: 100}
+	if err := s.save(key, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.finishBooking(t.Context(), key, a); err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.load(key)
+	if err != nil || len(a.History) != 1 || a.History[0].Grams <= 0 ||
+		strings.Join(methods, ",") != "PUT,GET" || s.usageProfile(28).material != "PLA" {
+		t.Fatalf("profile was not recovered: %+v, %v, %v", a, methods, err)
 	}
 }

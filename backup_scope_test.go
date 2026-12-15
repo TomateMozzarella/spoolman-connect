@@ -17,8 +17,9 @@ import (
 )
 
 type backupPermissionHost struct {
-	printers []deviceapi.Device
-	operate  bool
+	printers  []deviceapi.Device
+	operate   bool
+	onOperate func()
 }
 
 func (h *backupPermissionHost) Call(_ context.Context, method wirerpc.Method, params any) (json.RawMessage, error) {
@@ -32,6 +33,9 @@ func (h *backupPermissionHost) Call(_ context.Context, method wirerpc.Method, pa
 		return json.Marshal(deviceapi.Page{Items: printers, Total: len(printers)})
 	case accessapi.MethodCheck:
 		p := params.(accessapi.CheckParams)
+		if p.Action == "operate" && h.onOperate != nil {
+			h.onOperate()
+		}
 		allowed := p.Subject == "limited" && (p.Action == "configure_resource" ||
 			p.Action == "operate" && p.ObjectID == "editable" && h.operate)
 		return json.Marshal(accessapi.Decision{Allowed: allowed})
@@ -48,9 +52,18 @@ func TestBackupRoutesRespectPrinterScope(t *testing.T) {
 		})
 	}
 	m := &module{fleet: deviceapi.NewClient(host), access: accessapi.NewClient(host)}
-	if err := m.configure(t.Context(), settings{URL: "spoolman:7912"}, wirerpc.Grants{Data: t.TempDir()}); err != nil {
+	grants := wirerpc.Grants{Data: t.TempDir()}
+	cfg := settings{URL: "spoolman:7912"}
+	if err := m.configure(t.Context(), cfg, grants); err != nil {
 		t.Fatal(err)
 	}
+	checkUnlocked := func() {
+		if !m.writes.TryLock() {
+			t.Fatal("operate check held the write lock")
+		}
+		m.writes.Unlock()
+	}
+	host.onOperate = checkUnlocked
 	s := m.spool.Load()
 	keys := make(map[string]string)
 	for i, d := range host.printers {
@@ -149,6 +162,18 @@ func TestBackupRoutesRespectPrinterScope(t *testing.T) {
 		t.Fatalf("revoked permission was ignored: %d %s", response.Status, response.Body)
 	}
 	host.operate = true
+	host.onOperate = func() {
+		checkUnlocked()
+		if err := m.configure(t.Context(), cfg, grants); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response = call(http.MethodPost, "/data-backup/restore", request)
+	if response.Status != http.StatusConflict || !bytes.Contains(response.Body, []byte("BACKUP_CHANGED")) ||
+		m.spool.Load().directory != s.directory {
+		t.Fatalf("restore applied after the runtime changed: %d %s", response.Status, response.Body)
+	}
+	host.onOperate = checkUnlocked
 	response = call(http.MethodPost, "/data-backup/restore", request)
 	if response.Status != http.StatusOK {
 		t.Fatalf("restore failed: %d %s", response.Status, response.Body)

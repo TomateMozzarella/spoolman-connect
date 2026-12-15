@@ -2,21 +2,24 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
+
+	"github.com/tomatemozzarella/spoolman-connect/internal/spoolmanapi"
 )
 
 type spoolman struct {
 	base              string
+	keySeed           string
+	connectionID      string
 	directory         string
+	storeLocks        *assignmentStoreLocks
 	client            *http.Client
 	invalid           bool
 	checkBookingHints bool
@@ -31,91 +34,34 @@ type spoolman struct {
 	inventoryOK       atomic.Bool
 }
 
-type spool struct {
-	ID        int        `json:"id"`
-	Archived  bool       `json:"archived"`
-	Remaining *float64   `json:"remaining_weight"`
-	Initial   *float64   `json:"initial_weight"`
-	Location  string     `json:"location"`
-	Comment   string     `json:"comment"`
-	FirstUsed *time.Time `json:"first_used,omitempty"`
-	LastUsed  *time.Time `json:"last_used,omitempty"`
-	Filament  struct {
-		ID       int      `json:"id"`
-		Name     string   `json:"name"`
-		Material string   `json:"material"`
-		Color    string   `json:"color_hex"`
-		Diameter *float64 `json:"diameter"`
-		Density  *float64 `json:"density"`
-		Nozzle   *int     `json:"settings_extruder_temp"`
-		Bed      *int     `json:"settings_bed_temp"`
-		Article  string   `json:"article_number"`
-		Vendor   *struct {
-			Name string `json:"name"`
-		} `json:"vendor"`
-	} `json:"filament"`
+type spool = spoolmanapi.Spool
+
+func (s *spoolman) seed() string {
+	if s.keySeed != "" {
+		return s.keySeed
+	}
+	return s.base
 }
-
-type spoolmanHTTPError struct {
-	status int
-}
-
-func (e spoolmanHTTPError) Error() string {
-	return fmt.Sprintf("Spoolman antwortet mit HTTP %d", e.status)
-}
-
-type spoolmanDecodeError struct{ error }
-
-func (e spoolmanDecodeError) Unwrap() error { return e.error }
 
 func (s *spoolman) request(ctx context.Context, method, path string, body io.Reader, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, s.base+"/api/v1/spool"+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := s.client.Do(req)
-	if err != nil {
-		if requestErr, ok := err.(*url.Error); ok {
-			// A reverse proxy may put sensitive routing information in the base path.
-			return fmt.Errorf("Spoolman %s: %w", method, requestErr.Err)
-		}
-		return err
-	}
-	defer resp.Body.Close()
-	defer func() { _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return spoolmanHTTPError{status: resp.StatusCode}
-	}
-	if out != nil {
-		err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(out)
-		if optional, ok := out.(*debitSpoolResponse); ok {
-			if err != nil {
-				*optional = debitSpoolResponse{}
-			}
-		} else if err != nil {
-			return spoolmanDecodeError{err}
-		}
-	}
-	return nil
+	return spoolmanapi.Request(ctx, s.client, s.base, method, path, body, out)
 }
 
 func (s *spoolman) use(ctx context.Context, id int, mm float64) error {
 	// Spoolman's PUT increments consumption. Disable automatic HTTP replays.
 	reqBody := struct{ io.Reader }{strings.NewReader(fmt.Sprintf(`{"use_length":%g}`, mm))}
-	var result debitSpoolResponse
+	var result spool
 	err := s.request(ctx, http.MethodPut, fmt.Sprintf("/%d/use", id), reqBody, &result)
-	if err == nil && result.ID == id && (result.Filament.ID > 0 || result.Filament.Diameter != nil || result.Filament.Density != nil) {
-		s.rememberMass(spool(result))
+	// A successful HTTP status confirms the debit even if its spool body is absent or unreadable.
+	if _, ok := errors.AsType[spoolmanapi.DecodeError](err); ok {
+		return nil
+	}
+	if err == nil && result.ID == id && (result.Filament.Material != "" || result.Filament.Color != "" ||
+		result.Filament.Diameter != nil && result.Filament.Density != nil) {
+		s.rememberMass(result)
 	}
 	return err
 }
-
-// A successful HTTP status confirms the debit, even if its spool body is absent.
-type debitSpoolResponse spool
 
 func (s *spoolman) rememberMass(roll spool) {
 	d, density := roll.Filament.Diameter, roll.Filament.Density

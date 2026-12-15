@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.5.0
+
+### Features
+
+- Search inventory on mobile and open all filters from one button. Toggle favorites with the star in the filter dialog and see how many filters are active.
+- Use the scale icon in spool details to adjust remaining weight. Narrow printer views show grams when there is too little space for a progress bar.
+- Open Help for the installed version, project links and expandable instructions. Switch settings topics in tabs styled like the dashboard.
+- See when a printer is printing or paused. A centered, optional confirmation appears when you change a spool assignment during a print.
+- Filter consumption totals, daily trends and breakdowns by material and color to one printer or show totals for all visible printers.
+- Use consistent dropdown menus and rounded controls throughout Spoolman Connect.
+
+### Tracking and backups
+
+- Track extrusion and print changes from Prusa Connect events, with periodic reconciliation if events are missed or the connection drops. Process independent printers concurrently and coordinate deductions that affect the same spool.
+- Keep measured use with the correct print when Prusa Print Queue starts the next job. Unassigned use stays available for later booking. Automatic queue starts were verified in simulation.
+- Keep assignments, booking history and statistics when the same Spoolman inventory moves to a verified new address. A deleted unused spool no longer blocks migration. Uncertain deductions remain available for manual review.
+- Export and restore up to 64 MiB of backup JSON. Transfer larger browser backups in chunks and stream browser exports and automatic backups to avoid holding a second serialized copy in memory.
+- Clean up old restore folders at startup while keeping the active restore and two previous completed restores. Keep temporary transfer files inside the extension data directory.
+
+### Bug fixes and reliability
+
+- Store booking history and consumption statistics separately from assignment and counter state. Migrate existing records and preserve historical booking labels.
+- Finish persisted deductions when a browser request is canceled, keep unrelated printer positions active during archival and recover the filament profile when Spoolman returns no usable details after a successful deduction.
+- Sync directory updates after replacing data files on Linux and calculate restore preview tokens incrementally.
+
+### Security
+
+- Apply the v0.4.1 backup safeguards to large transfers. Export records for visible printers only, require permission to operate every affected printer before preview or restore, and preserve data outside the restore.
+- Check printer permissions before holding the exclusive write lock. Require a fresh restore preview if the active data store changes during the check.
+
+### API and development
+
+- Document dedicated endpoints for spool assignments, bookings, acknowledgements and retries while retaining the original compatibility route. Use consistent English API errors with stable codes.
+- Separate the Spoolman HTTP client, atomic JSON writes, booking history and backup transfers into internal packages. Set up and verify the pinned Prusa SDK with one command.
+
 ## 0.4.1
 
 ### Security
