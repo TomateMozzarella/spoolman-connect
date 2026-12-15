@@ -8,7 +8,7 @@ See which spools are assigned to your printer tools, MMU slots, and INDX positio
 
 Find favorite spools, open spool details and adjust the remaining weight.
 
-![Spoolman Connect demo showing favorites, roll details, and weight adjustment](docs/assets/demo-overview-0.4.gif)
+![Spoolman Connect demo showing inventory filters, spool details, and per-printer statistics](docs/assets/demo-overview-0.5.gif)
 
 ## Features
 
@@ -27,34 +27,36 @@ Find favorite spools, open spool details and adjust the remaining weight.
 
 ## Screenshots
 
-![Inventory table with favorites and color-coded fill levels](docs/assets/inventory-0.4.jpg)
+![Inventory table with favorites and color-coded fill levels](docs/assets/inventory-0.5.jpg)
 
-[Mobile inventory cards](docs/assets/mobile-inventory-0.4.jpg)
+[Inventory filter menu](docs/assets/inventory-filter-0.5.jpg) · [Mobile inventory cards](docs/assets/mobile-inventory-0.5.jpg) · [Mobile filters](docs/assets/mobile-filters-0.5.jpg)
 
 <details>
 <summary>See the other screens</summary>
 
 ### Booking history, statistics and settings
 
-![Search bookings by print name](docs/assets/booking-history-0.4.jpg)
-![Filament usage statistics](docs/assets/statistics-0.4.jpg)
-![Settings dialog](docs/assets/settings-0.4.jpg)
-![Backup import preview and schedule](docs/assets/data-backup-0.4.jpg)
-![Review an unresolved deduction](docs/assets/booking-review-0.4.jpg)
-![Live extension log and export](docs/assets/live-log-0.4.jpg)
+![Search bookings by print name](docs/assets/booking-history-0.5.jpg)
+![Filament usage statistics](docs/assets/statistics-0.5.jpg)
+![Settings dialog with topic tabs](docs/assets/settings-0.5.jpg)
+
+[Help dialog](docs/assets/help-0.5.jpg)
+![Backup import preview and schedule](docs/assets/data-backup-0.5.jpg)
+![Review an unresolved deduction](docs/assets/booking-review-0.5.jpg)
+![Live extension log and export](docs/assets/live-log-0.5.jpg)
 
 ### Printer cards and filament check
 
-![Color-coded printer cards](docs/assets/printer-cards-0.4.jpg)
-![Filament check in the Storage print dialog](docs/assets/filament-check-0.4.jpg)
+![Color-coded printer cards](docs/assets/printer-cards-0.5.jpg)
+![Filament check in the Storage print dialog](docs/assets/filament-check-0.5.jpg)
 
-[Print with Spoolman confirmation](docs/assets/print-with-spoolman-0.4.jpg)
+[Print with Spoolman confirmation](docs/assets/print-with-spoolman-0.5.jpg)
 
 ### Inventory editing, roll changes, and usage reconciliation
 
-![Review spool and filament details](docs/assets/edit-spool-0.4.jpg)
-![Choose a replacement roll before printing](docs/assets/roll-change-0.4.jpg)
-![Book measured usage by print](docs/assets/unbooked-usage-0.4.jpg)
+![Review spool and filament details](docs/assets/edit-spool-0.5.jpg)
+![Choose a replacement roll before printing](docs/assets/roll-change-0.5.jpg)
+![Book measured usage by print](docs/assets/unbooked-usage-0.5.jpg)
 
 </details>
 
@@ -63,28 +65,28 @@ Find favorite spools, open spool details and adjust the remaining weight.
 <details>
 <summary>Change a roll during a paused print</summary>
 
-![Compare the two print flows and choose a replacement roll](docs/assets/roll-change-0.4.gif)
+![Compare the two print flows and choose a replacement roll](docs/assets/roll-change-0.5.gif)
 
 </details>
 
 <details>
 <summary>Book usage for an unassigned print</summary>
 
-![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.4.gif)
+![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.5.gif)
 
 </details>
 
 <details>
 <summary>Back up and restore your extension data</summary>
 
-![Export, preview and restore extension data](docs/assets/backup-and-restore-0.4.gif)
+![Export, preview and restore extension data](docs/assets/backup-and-restore-0.5.gif)
 
 </details>
 
 <details>
 <summary>Edit a spool in the inventory</summary>
 
-![Open a spool and edit inventory details](docs/assets/inventory-edit-0.4.gif)
+![Open a spool and edit inventory details](docs/assets/inventory-edit-0.5.gif)
 
 </details>
 
