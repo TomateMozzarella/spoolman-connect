@@ -146,12 +146,12 @@ Manual releases installed as `github.com/local/spoolman-connect` and the Marketp
 
 Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL reachable **from the Prusa Connect server**. In Docker, use the Spoolman service name on a shared network or a reachable LAN address.
 
-**Marketplace.** Once the extension is listed, open **Settings → Extensions**, find **Spoolman Connect**, choose **Install**, and review the requested permissions.
+**Marketplace.** Open [Spoolman Connect in the Prusa Marketplace](https://plugin-marketplace.prusa3d.com/connect/extensions/com.github.aux.tomatemozzarella.spoolman-connect), choose **Install**, and review the requested permissions in Connect Local.
 
 **Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.4.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.4.0.tar.gz -approve
+prusa-connect module add github.com/local/spoolman-connect@0.5.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.5.0.tar.gz -approve
 ```
 
 On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
@@ -159,8 +159,8 @@ On Windows, use the path to your Prusa Connect executable and Windows paths for 
 For the official Docker image, the example assumes the container is named `prusa_connect` and uses `/config/config.yaml`. Adjust those values to match your deployment.
 
 ```sh
-docker cp spoolman-connect-0.3.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.3.0.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.4.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.4.0.tar.gz -approve
+docker cp spoolman-connect-0.5.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.5.0.tar.gz
+docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.5.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.5.0.tar.gz -approve
 docker restart prusa_connect
 ```
 
