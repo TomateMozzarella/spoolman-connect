@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.1
+
+### Bug fixes
+
+- Page printer assignments, booking history and usage statistics below the Connect host's response limit. The dashboard loads all pages automatically.
+- Match the update notice height to the dashboard's action buttons.
+- Keep the settings dialog the same size across tabs, with scrollable content when needed.
+
 ## 0.5.0
 
 ### Features

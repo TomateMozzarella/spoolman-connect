@@ -1,4 +1,5 @@
 import { defaultPickerLayout } from './filament.js';
+import { collectReadPages, mergePosition, mergeUsage } from './read-pages.js';
 
 const backupChunkSize = 512 * 1024;
 
@@ -49,6 +50,22 @@ export function createInventory(host) {
   }
 
   function call(resource, body, spoolId) {
+    const fetchPage = (offset) => request(resource, body, spoolId, offset);
+    if (!body && resource === 'positions') {
+      const rows = new Map();
+      const seenHistory = new Map();
+      return collectReadPages(fetchPage, (item) => mergePosition(rows, seenHistory, item), () => [...rows.values()]);
+    }
+    if (!body && (resource === 'usage-statistics' || resource === 'usage-statistics/by-printer')) {
+      const total = Object.create(null);
+      const printers = new Map();
+      return collectReadPages(fetchPage, (item) => mergeUsage(total, printers, item),
+        () => resource === 'usage-statistics' ? total : {total, printers:[...printers.values()]});
+    }
+    return fetchPage();
+  }
+
+  function request(resource, body, spoolId, offset) {
     const positionOperation = {
       'positions/assignment': ['set-spoolman-assignment', 'PUT'],
       'positions/bookings': ['book-spoolman-usage', 'POST'],
@@ -68,7 +85,7 @@ export function createInventory(host) {
       anonymous: false,
     };
     if (body) operation.body = 'application/json';
-    return host.client.transport.call(operation, body ? { body } : {}, host.signal);
+    return host.client.transport.call(operation, body ? { body } : {query:{offset}}, host.signal);
   }
 
   async function read(resource, retry) {

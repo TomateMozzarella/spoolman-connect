@@ -16,6 +16,7 @@ for (const [source, output] of [['SelectMenu.svelte', 'select-menu.js'], ['Spool
 await cp(new URL('./filament.js', import.meta.url), new URL('filament.js', dir));
 await cp(new URL('./index.js', import.meta.url), new URL('index.js', dir));
 await cp(new URL('./inventory.js', import.meta.url), new URL('inventory.js', dir));
+await cp(new URL('./read-pages.js', import.meta.url), new URL('read-pages.js', dir));
 await cp(new URL('./print.js', import.meta.url), new URL('print.js', dir));
 await cp(new URL('./locales/', import.meta.url), new URL('locales/', dir), { recursive: true });
 const spoolPos = await readFile(new URL('./assets/spool-pos.svg', import.meta.url), 'utf8');

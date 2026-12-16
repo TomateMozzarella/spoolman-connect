@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import ConfirmAction from './confirm-action.js';
   import LogSettings from './log-settings.js';
+  let settingsContent = $state();
   let {host, inventory, tablePreferences, printWarnings, setPrintWarnings, busy = $bindable(false)} = $props();
   const t = (key) => host.t(key);
   const defaults = {
@@ -158,15 +159,21 @@
 
 <ConfirmAction {host} bind:this={confirmation} />
 <form class="preferences" onsubmit={apply}>
+  {#if !forbidden}
+    <nav class="settings-sections" aria-label={t('view_settings')}>
+      {#each sections as item (item)}
+        <button type="button" aria-pressed={section === item} onclick={() => {
+          section = item;
+          settingsContent.scrollTop = 0;
+        }}>{t(item)}</button>
+      {/each}
+    </nav>
+  {/if}
+  <div class="settings-content" bind:this={settingsContent}>
   {#if forbidden}
   {@render tablePreferences()}
   <p role="status">{status}</p>
   {:else}
-  <nav class="settings-sections" aria-label={t('view_settings')}>
-    {#each sections as item (item)}
-      <button type="button" aria-pressed={section === item} onclick={() => section = item}>{t(item)}</button>
-    {/each}
-  </nav>
   <div class:section-hidden={section !== 'preferencesAppearance'}>
     {@render tablePreferences()}
   </div>
@@ -281,10 +288,14 @@
     <button class="primary" type="submit" disabled={disabled || !dirty}>{t('preferencesSave')}</button>
   </div>
   {/if}
+  </div>
 </form>
 
 <style>
-  .preferences { display:grid; gap:1.55rem; padding:.3rem 0 1rem; }
+  .preferences { display:flex; flex-direction:column; min-height:0; gap:1.15rem; padding-top:.3rem; }
+  .settings-content { display:grid; align-content:start; align-items:start; gap:1.55rem; min-height:0;
+    overflow:auto; scrollbar-width:none; padding-bottom:1rem; }
+  .settings-sections { flex-shrink:0; scrollbar-width:none; }
   .settings-sections { display:flex; gap:.3rem .9rem; overflow-x:auto; border-bottom:1px solid var(--border,#777); }
   .settings-sections button { flex:none; white-space:nowrap; border:0; border-radius:0; background:transparent;
     border-bottom:2px solid transparent; }

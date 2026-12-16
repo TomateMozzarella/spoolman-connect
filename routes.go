@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -282,6 +284,10 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "Sign-in is required to list printers.")
 		return
 	}
+	offset, paged, ok := readPageOffset(w, r)
+	if !ok {
+		return
+	}
 	s := m.spool.Load()
 	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
@@ -325,7 +331,37 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, row)
 		}
 	}
-	jsonResponse(w, rows)
+	writeReadPage(w, rows, offset, paged, func(yield func(position) bool) {
+		slices.SortFunc(rows, func(a, b position) int {
+			if a.Device == b.Device {
+				return cmp.Compare(a.Tool, b.Tool)
+			}
+			return cmp.Compare(a.Device, b.Device)
+		})
+		for _, row := range rows {
+			history, prints := row.History, row.Prints
+			if len(history) == 0 && len(prints) == 0 {
+				if !yield(row) {
+					return
+				}
+				continue
+			}
+			row.Prints = nil
+			for i := 0; i < len(history); i += 32 {
+				row.History = history[i:min(i+32, len(history))]
+				if !yield(row) {
+					return
+				}
+			}
+			row.History = nil
+			for _, id := range slices.Sorted(maps.Keys(prints)) {
+				row.Prints = map[string]openUsage{id: prints[id]}
+				if !yield(row) {
+					return
+				}
+			}
+		}
+	})
 }
 
 func gcodeTools(tree connectorapi.ToolTree, tool connectorapi.ToolID) []int {

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
@@ -96,8 +96,13 @@
       "get": {
         "operationId": "spoolman-usage-statistics",
         "summary": "Read daily filament consumption for visible printer tools",
-        "description": "Aggregates recent bookings for printers the caller may see.",
-        "responses": {"200": {"description": "Consumption totals keyed by UTC date.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UsageDays"}}}}, "403": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+        "description": "Aggregates recent bookings for printers the caller may see. Large responses return items and a next_offset when more data is available. Pass that offset unchanged to get the next page. Merge category maps by UTC date and keep the total once per date.",
+        "parameters": [{"$ref": "#/components/parameters/ReadOffset"}],
+        "responses": {"200": {"description": "Consumption totals keyed by UTC date.", "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/UsageDays"},
+              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UsagePageItem"}}, "next_offset": {"type": "integer", "minimum": 1}}}
+            ]}}}}, "400": {"$ref": "#/components/responses/Problem"},
+          "403": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       },
       "delete": {
         "operationId": "reset-spoolman-usage-statistics",
@@ -110,18 +115,23 @@
       "get": {
         "operationId": "spoolman-printer-usage-statistics",
         "summary": "Read daily filament consumption split by printer",
-        "description": "Returns a combined total and one series per printer the signed-in caller may see.",
+        "description": "Returns a combined total and one series per printer the signed-in caller may see. Large responses return items and a next_offset when more data is available. Pass that offset unchanged to get the next page. Merge category maps by printer ID and UTC date. An omitted ID identifies fleet totals. An omitted date identifies a printer with no usage.",
+        "parameters": [{"$ref": "#/components/parameters/ReadOffset"}],
         "responses": {
-          "200": {"description": "Daily combined and per-printer totals.", "content": {"application/json": {"schema": {
-            "type": "object",
-            "required": ["total", "printers"],
-            "properties": {
-              "total": {"$ref": "#/components/schemas/UsageDays"},
-              "printers": {"type": "array", "items": {"type": "object", "required": ["id", "name", "days"], "properties": {
-                "id": {"type": "string"}, "name": {"type": "string"}, "days": {"$ref": "#/components/schemas/UsageDays"}
-              }}}
-            }
-          }}}},
+          "200": {"description": "Daily combined and per-printer totals.", "content": {"application/json": {"schema": {"oneOf": [
+              {
+              "type": "object",
+              "required": ["total", "printers"],
+              "properties": {
+                "total": {"$ref": "#/components/schemas/UsageDays"},
+                "printers": {"type": "array", "items": {"type": "object", "required": ["id", "name", "days"], "properties": {
+                  "id": {"type": "string"}, "name": {"type": "string"}, "days": {"$ref": "#/components/schemas/UsageDays"}
+                }}}
+              }
+            },
+              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UsagePageItem"}}, "next_offset": {"type": "integer", "minimum": 1}}}
+            ]}}}},
+          "400": {"$ref": "#/components/responses/Problem"},
           "403": {"$ref": "#/components/responses/Problem"},
           "503": {"$ref": "#/components/responses/Problem"}
         }
@@ -209,11 +219,16 @@
       "get": {
         "operationId": "list-spoolman-positions",
         "summary": "List printer positions",
-        "description": "Shows spool assignments, unassigned usage, unresolved bookings, and recent booking history for visible tools.",
+        "description": "Shows spool assignments, unassigned usage, unresolved bookings, and recent booking history for visible tools. Large responses return items and a next_offset when more data is available. Pass that offset unchanged to get the next page. Combine fragments by device and tool, appending history and merging open_prints by key.",
+        "parameters": [{"$ref": "#/components/parameters/ReadOffset"}],
         "responses": {
-          "200": {"description": "Visible printer positions.", "content": {"application/json": {"schema": {
-            "type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}
-          }}}},
+          "200": {"description": "Visible printer positions.", "content": {"application/json": {"schema": {"oneOf": [
+              {
+              "type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}
+            },
+              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}}, "next_offset": {"type": "integer", "minimum": 1}}}
+            ]}}}},
+          "400": {"$ref": "#/components/responses/Problem"},
           "403": {"$ref": "#/components/responses/Problem"},
           "503": {"$ref": "#/components/responses/Problem"}
         }
@@ -255,7 +270,14 @@
     }
   },
   "components": {
+    "parameters": {
+      "ReadOffset": {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}, "description": "Use 0 for an explicit first page, or pass the next_offset returned by the previous page."}
+    },
     "schemas": {
+      "UsagePageItem": {"type": "object", "properties": {
+        "id": {"type": "string"}, "name": {"type": "string"}, "date": {"type": "string", "format": "date"},
+        "usage": {"$ref": "#/components/schemas/UsageDays/additionalProperties"}
+      }},
       "Preferences": {
         "type": "object", "required": ["version", "values"], "additionalProperties": false,
         "properties": {
@@ -360,7 +382,7 @@
       "Problem": {
         "description": "The operation could not be completed.",
         "content": {"application/problem+json": {"schema": {"type": "object", "required": ["status", "code", "detail"], "properties": {
-          "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "code": {"type": "string", "enum": ["spoolman-connect/REQUEST_FAILED","spoolman-connect/BACKUP_CHANGED","spoolman-connect/BACKUP_ENDPOINT","spoolman-connect/BACKUP_FOLDER","spoolman-connect/BACKUP_INVALID","spoolman-connect/BACKUP_LIMIT","spoolman-connect/BACKUP_MATCH","spoolman-connect/BACKUP_PRINTING","spoolman-connect/BACKUP_TRANSFER","spoolman-connect/BOOKING_REVIEW","spoolman-connect/CHANGE_BOOKING_REVIEW","spoolman-connect/INVALID_URL","spoolman-connect/INVALID_WEIGHT","spoolman-connect/INVENTORY_PERMISSION","spoolman-connect/NO_SWITCH_COUNTER","spoolman-connect/PAUSE_REQUIRED","spoolman-connect/SPOOL_IN_USE","spoolman-connect/UNCONFIGURED","spoolman-connect/UPSTREAM"]}, "detail": {"type": "string"}
+          "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "code": {"type": "string", "enum": ["spoolman-connect/REQUEST_FAILED","spoolman-connect/BACKUP_CHANGED","spoolman-connect/BACKUP_ENDPOINT","spoolman-connect/BACKUP_FOLDER","spoolman-connect/BACKUP_INVALID","spoolman-connect/BACKUP_LIMIT","spoolman-connect/BACKUP_MATCH","spoolman-connect/BACKUP_PRINTING","spoolman-connect/BACKUP_SCOPE","spoolman-connect/BACKUP_TRANSFER","spoolman-connect/BOOKING_REVIEW","spoolman-connect/CHANGE_BOOKING_REVIEW","spoolman-connect/INVALID_URL","spoolman-connect/INVALID_WEIGHT","spoolman-connect/INVENTORY_PERMISSION","spoolman-connect/NO_SWITCH_COUNTER","spoolman-connect/PAUSE_REQUIRED","spoolman-connect/SPOOL_IN_USE","spoolman-connect/UNCONFIGURED","spoolman-connect/UPSTREAM"]}, "detail": {"type": "string"}
         }}}}
       },
       "Rows": {

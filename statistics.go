@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,17 +154,31 @@ func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, gr
 		problem(w, http.StatusForbidden, "Sign-in is required to view usage statistics.")
 		return
 	}
+	offset, paged, ok := readPageOffset(w, r)
+	if !ok {
+		return
+	}
 	result := make(map[string]usageDay)
 	printers := []printerUsage{}
 	respond := func() {
+		var legacy any = result
 		if grouped {
-			jsonResponse(w, struct {
+			legacy = struct {
 				Total    map[string]usageDay `json:"total"`
 				Printers []printerUsage      `json:"printers"`
-			}{result, printers})
-		} else {
-			jsonResponse(w, result)
+			}{result, printers}
 		}
+		writeReadPage(w, legacy, offset, paged, func(yield func(usagePageItem) bool) {
+			if !eachUsagePageItem(printerUsage{Days: result}, yield) {
+				return
+			}
+			slices.SortFunc(printers, func(a, b printerUsage) int { return cmp.Compare(a.ID, b.ID) })
+			for _, printer := range printers {
+				if !eachUsagePageItem(printer, yield) {
+					return
+				}
+			}
+		})
 	}
 	s := m.spool.Load()
 	if s == nil || s.invalid || s.statsMode != "" {
@@ -204,6 +220,55 @@ func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, gr
 		}
 	}
 	respond()
+}
+
+type usagePageItem struct {
+	ID    string    `json:"id,omitempty"`
+	Name  string    `json:"name,omitempty"`
+	Date  string    `json:"date,omitempty"`
+	Usage *usageDay `json:"usage,omitempty"`
+}
+
+// Split a day when it has many distinct materials or colors. Each part carries
+// the same day total, so the client merges category maps without double counting.
+func eachUsagePageItem(series printerUsage, yield func(usagePageItem) bool) bool {
+	item := usagePageItem{ID: series.ID, Name: series.Name}
+	if len(series.Days) == 0 && series.ID != "" {
+		return yield(item)
+	}
+	for _, date := range slices.Sorted(maps.Keys(series.Days)) {
+		day := series.Days[date]
+		item.Date = date
+		item.Usage = &day
+		if len(day.Materials)+len(day.Colors) <= 64 {
+			if !yield(item) {
+				return false
+			}
+			continue
+		}
+		for _, categories := range []struct {
+			items   map[string]usageTotals
+			isColor bool
+		}{{day.Materials, false}, {day.Colors, true}} {
+			for keys := range slices.Chunk(slices.Sorted(maps.Keys(categories.items)), 64) {
+				part := usageDay{Total: day.Total}
+				values := make(map[string]usageTotals, len(keys))
+				for _, key := range keys {
+					values[key] = categories.items[key]
+				}
+				if categories.isColor {
+					part.Colors = values
+				} else {
+					part.Materials = values
+				}
+				item.Usage = &part
+				if !yield(item) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func (m *module) resetUsageStatistics(w http.ResponseWriter, r *http.Request) {

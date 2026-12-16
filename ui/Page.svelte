@@ -1287,14 +1287,15 @@
   .link-glyph { margin-inline-start: .5rem; color: var(--muted-foreground, inherit); }
   dialog { position: fixed; inset: 0; margin: auto; box-sizing: border-box; color: var(--foreground, CanvasText); background: var(--surface, Canvas); border: 1px solid var(--border, #777); border-radius: .8rem; width: min(48rem, calc(100% - 2rem)); height: fit-content; max-height: calc(100dvh - 2rem); overflow: auto; padding: clamp(1rem, 3vw, 1.6rem); box-shadow: 0 1.2rem 4rem #0005; }
   dialog::backdrop { background: #0008; }
-  .settings-dialog { width:min(73rem,calc(100% - 2rem)); }
+  .settings-dialog { width:min(73rem,calc(100% - 2rem)); height:min(46rem,calc(100dvh - 2rem)); overflow:hidden; }
+  .settings-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr); }
   :global([data-spoolman-dashboard]), :global([data-spoolman-dashboard] *),
   :global(:where(html,body,main,div,section):has([data-spoolman-dashboard])) { scrollbar-width:none; }
-  header .actions > button { box-sizing:border-box; height:2.5rem; line-height:1; }
+  header .actions > :is(button,.version-update) { box-sizing:border-box; height:2.5rem; line-height:1; }
   .settings-trigger,.help-trigger { width:2.5rem; font-size:1.15rem; }
   .page-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem .65rem; }
   .installed-version { font-size:.8rem; opacity:.65; white-space:nowrap; }
-  .version-update { color:#f47e45; font-size:.8rem; text-decoration:none; padding:.3rem .5rem; border:1px solid currentColor; border-radius:.35rem; }
+  .version-update { display:inline-flex; align-items:center; white-space:nowrap; color:#f47e45; font-size:.8rem; text-decoration:none; padding:.3rem .5rem; border:1px solid currentColor; border-radius:.35rem; }
   .version-update:hover { text-decoration:underline; }
   .table-preferences { display:grid; min-width:0; gap:.65rem; margin:0; padding:.6rem 0 1.15rem; border:0; border-bottom:1px solid var(--border,#777); }
   .table-preferences legend { padding:0; font-size:1.05rem; font-weight:675; }
