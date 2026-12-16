@@ -150,19 +150,25 @@ Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL re
 
 **Marketplace.** Open [Spoolman Connect in the Prusa Marketplace](https://plugin-marketplace.prusa3d.com/connect/extensions/com.github.aux.tomatemozzarella.spoolman-connect), choose **Install**, and review the requested permissions in Connect Local.
 
-**Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. For a native installation, run:
+**Manual installation.** Download the matching `spoolman-connect-<version>.tar.gz` installation package from [GitHub Releases](https://github.com/TomateMozzarella/spoolman-connect/releases/latest). Use the same configuration file that your running server uses. In the shell example for your setup, replace `X.Y.Z` with the version in the archive's filename, without a leading `v`. The commands use that value for both the module version and the archive name.
+
+For a native installation, run:
 
 ```sh
-prusa-connect module add github.com/local/spoolman-connect@0.5.0 -config /path/to/config.yaml -from /path/to/spoolman-connect-0.5.0.tar.gz -approve
+version="X.Y.Z"
+archive="spoolman-connect-${version}.tar.gz"
+prusa-connect module add "github.com/local/spoolman-connect@${version}" -config /path/to/config.yaml -from "/path/to/${archive}" -approve
 ```
 
-On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and the archive.
+On Windows, use the path to your Prusa Connect executable and Windows paths for the configuration and archive. If you run the command in PowerShell instead of a POSIX shell, substitute the actual version and archive filename directly.
 
 For the official Docker image, the example assumes the container is named `prusa_connect` and uses `/config/config.yaml`. Adjust those values to match your deployment.
 
 ```sh
-docker cp spoolman-connect-0.5.0.tar.gz prusa_connect:/tmp/spoolman-connect-0.5.0.tar.gz
-docker exec prusa_connect /prusa_connect module add github.com/local/spoolman-connect@0.5.0 -config /config/config.yaml -from /tmp/spoolman-connect-0.5.0.tar.gz -approve
+version="X.Y.Z"
+archive="spoolman-connect-${version}.tar.gz"
+docker cp "$archive" "prusa_connect:/tmp/${archive}"
+docker exec prusa_connect /prusa_connect module add "github.com/local/spoolman-connect@${version}" -config /config/config.yaml -from "/tmp/${archive}" -approve
 docker restart prusa_connect
 ```
 
@@ -174,7 +180,7 @@ Restart the Prusa Connect service or container after a manual install, when no p
 <summary>Update</summary>
 
 - **Marketplace installation.** Open **Settings → Extensions → Spoolman Connect** and select **Update** when a newer approved version is offered. Review any new permissions.
-- **Manual installation.** Download the new installation archive and repeat the installation command using its version number and filename. Keep the installed module path, server configuration, and persistent data directory the same so the update can reuse your settings and assignments. Restart Prusa Connect when idle and verify the version and your assignments in the extension.
+- **Manual installation.** Download the new installation archive and repeat the example above with the new version. Keep the installed module path, server configuration, and persistent data directory the same so the update can reuse your settings and assignments. Restart Prusa Connect when idle and verify the version and your assignments in the extension.
 
 </details>
 
