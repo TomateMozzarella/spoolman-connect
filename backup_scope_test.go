@@ -45,6 +45,12 @@ func (h *backupPermissionHost) Call(_ context.Context, method wirerpc.Method, pa
 }
 
 func TestBackupRoutesRespectPrinterScope(t *testing.T) {
+	t.Run("legacy JSON", func(t *testing.T) { checkBackupRoutesRespectPrinterScope(t, wirerpc.Grants{Data: t.TempDir()}) })
+	t.Run("SQLite", func(t *testing.T) { checkBackupRoutesRespectPrinterScope(t, sqliteGrants(t.TempDir())) })
+	t.Run("PostgreSQL", func(t *testing.T) { checkBackupRoutesRespectPrinterScope(t, postgresGrants(t, t.TempDir())) })
+}
+
+func checkBackupRoutesRespectPrinterScope(t *testing.T, grants wirerpc.Grants) {
 	host := &backupPermissionHost{operate: true}
 	for _, id := range []string{"editable", "visible", "hidden"} {
 		host.printers = append(host.printers, deviceapi.Device{
@@ -52,10 +58,12 @@ func TestBackupRoutesRespectPrinterScope(t *testing.T) {
 		})
 	}
 	m := &module{fleet: deviceapi.NewClient(host), access: accessapi.NewClient(host)}
-	grants := wirerpc.Grants{Data: t.TempDir()}
 	cfg := settings{URL: "spoolman:7912"}
 	if err := m.configure(t.Context(), cfg, grants); err != nil {
 		t.Fatal(err)
+	}
+	if m.database != nil {
+		defer m.database.Close()
 	}
 	checkUnlocked := func() {
 		if !m.writes.TryLock() {
@@ -76,7 +84,7 @@ func TestBackupRoutesRespectPrinterScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := writeJSON(s.directory, s.statisticsKey(), int64(123)); err != nil {
+	if err := updateMetadata(s.database, s.directory, s.statisticsKey(), int64(123)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.loadStatisticsGeneration(); err != nil {

@@ -1,6 +1,8 @@
 <script>
+  import IconButton from './icon-button.js';
+  import SpoolSearch from './spool-search.js';
   import { onMount, tick } from 'svelte';
-  import { toolLabel, colourGroup, matchesSpool, defaultPickerLayout, groupPickerSpools } from './filament.js';
+  import { toolLabel, colourGroup, matchesSpool, groupPickerSpools } from './filament.js';
   import SpoolFilters from './spool-filters.js';
   import SpoolOption from './spool-option.js';
   import SpoolSummary from './spool-summary.js';
@@ -18,12 +20,12 @@
   let error = $state('');
   let uncertain = $state(false);
   let inventoryUnavailable = $state(false);
-  let favorites = $state([]);
+  const favorites=$derived(inventory.readFavorites());
   let onlyFavorites = $state(false);
   let material = $state('');
   let color = $state('');
   let vendor = $state('');
-  let pickerLayout = $state(defaultPickerLayout);
+  const pickerLayout=$derived(inventory.readPickerLayout());
   let searchInput = $state();
   const options = $derived(spools.filter((spool) => !spool.archived &&
     (!pickerLayout.favorites || !onlyFavorites || favorites.includes(spool.id)) &&
@@ -87,15 +89,11 @@
   }
 
   onMount(() => {
-    const unsubscribe = inventory.subscribe((data) => {
-      favorites = data.favorites ?? [];
-      pickerLayout = data.pickerLayout ?? defaultPickerLayout;
-    });
     tools = details.tools;
     inventoryUnavailable = Boolean(details.inventoryUnavailable);
     if (host.signal.aborted) {
       finish(false);
-      return unsubscribe;
+      return;
     }
     try {
       dialog.showModal();
@@ -103,7 +101,6 @@
     } catch {
       finish(false);
     }
-    return unsubscribe;
   });
 </script>
 
@@ -116,7 +113,7 @@
         <h2 id="spoolman-confirm-print-title">{t('confirmPrinterFileTitle')}</h2>
         <p class="file-source">{[tools[0]?.name, t('printerFileSource')].filter(Boolean).join(' · ')}</p>
       </div>
-      <button type="button" class="dismiss" aria-label={t('close')} disabled={busy} onclick={() => dialog.close('cancel')}>✕</button>
+      <IconButton label={t('close')} icon="close" disabled={busy} onclick={() => dialog.close('cancel')} />
     </div>
     <div class="file-card"><span aria-hidden="true">▤</span><strong class="filename">{details.filename}</strong></div>
   </header>
@@ -139,8 +136,9 @@
             {#if tool.pending_mm > 0}<span class="pending warning">{t('preflightPending')}</span>{/if}
             {#if editor === tool.tool}
               <div class="picker">
-                <input type="search" bind:this={searchInput} aria-label={t('preflightSpoolSearch')} bind:value={search} placeholder={t('preflightSpoolSearchHint')} disabled={busy} />
-                <SpoolFilters {t} {spools} disabled={busy} showFavorites={pickerLayout.favorites} bind:material bind:color bind:vendor bind:onlyFavorites />
+                <SpoolSearch {t} bind:input={searchInput} bind:value={search} disabled={busy}
+                  showFavorites={pickerLayout.favorites} bind:onlyFavorites />
+                <SpoolFilters {t} {spools} disabled={busy} bind:material bind:color bind:vendor />
                 <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard users to scroll results.) -->
                 <div class="spool-options" role="region" aria-label={t('pickerResults')} tabindex="0">
                   {#each groups as group (group.label)}
@@ -201,7 +199,6 @@
   li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.45rem .65rem; padding:.65rem .75rem; overflow-wrap:anywhere; }
   .pending { grid-column:1 / -1; }
   .picker { grid-column:1 / -1; display:grid; gap:.5rem; padding-top:.2rem; min-width:0; }
-  .picker input { box-sizing:border-box; width:100%; min-width:0; padding:.4rem; font:inherit; font-size:.85rem; border:1px solid var(--border,#777); border-radius:.35rem; }
   .picker-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.5rem; }
   .picker-actions p { flex:1 1 11rem; align-self:center; font-size:.75rem; }
   .picker-actions button { padding:.3rem .5rem; font-size:.85rem; }
@@ -217,7 +214,6 @@
   button.primary { background: #ff733e; color: #201008; border-color: #ff733e; }
   .summary { grid-column:1 / -1; }
   .print-heading { display:flex; align-items:start; justify-content:space-between; gap:.7rem; }
-  .print-heading .dismiss { flex:none; }
   .file-source { margin-top:.3rem; font-size:.84rem; opacity:.72; }
   .file-card { display:flex; align-items:center; gap:.7rem; border:1px solid var(--border,#777); border-radius:.45rem; margin-top:.9rem; padding:.65rem .75rem; background:var(--muted,transparent); }
   .file-card > span { flex:none; opacity:.7; font-size:1.55rem; }

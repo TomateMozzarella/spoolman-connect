@@ -1,4 +1,7 @@
 {
+  "personalSettingsFailed":"Personal settings could not be saved or loaded.",
+  "backupBusy": "Another backup operation is running. Please retry.",
+  "onlyFavorites": "Only favorites",
   "printerPrinting": "Printing",
   "printerPaused": "Paused",
   "printAssignmentWarning": "This printer has an active print. Make sure the assignment matches the spool loaded on the printer.",

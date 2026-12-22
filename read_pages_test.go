@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -151,5 +155,57 @@ func TestLargePrinterReadsStayBelowHostLimit(t *testing.T) {
 }
 
 func dayForPageTest(day, fragment usageDay) usageDay {
-	return day.plus(fragment)
+	return day.Add(fragment)
+}
+
+func TestReadPagePrefixRejectsChangedEarlierData(t *testing.T) {
+	rows := []string{strings.Repeat("a", 400000), strings.Repeat("b", 400000), strings.Repeat("c", 400000)}
+	serve := func(query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/test?"+query, nil)
+		offset, paged, ok := httpapi.ReadPageOffset(w, r)
+		if ok {
+			httpapi.WriteReadPage(w, r, rows, offset, paged, func(yield func(string) bool) {
+				for _, row := range rows {
+					if !yield(row) {
+						return
+					}
+				}
+			})
+		}
+		return w
+	}
+	page := serve("offset=0")
+	var first httpapi.ReadPage
+	if err := json.Unmarshal(page.Body.Bytes(), &first); err != nil || first.NextOffset == nil || first.Prefix == "" {
+		t.Fatalf("invalid first page: %v", err)
+	}
+	query := fmt.Sprintf("offset=%d&prefix=%s", *first.NextOffset, first.Prefix)
+	if response := serve(query); response.Code != 200 {
+		t.Fatalf("unchanged page returned %d", response.Code)
+	}
+	rows[0] = "changed"
+	if response := serve(query); response.Code != 409 {
+		t.Fatalf("changed prefix returned %d", response.Code)
+	}
+}
+
+func TestLargeSpoolInventoryUsesHostPages(t *testing.T) {
+	rows := make([]map[string]any, 2500)
+	for i := range rows {
+		rows[i] = map[string]any{"id": i + 1, "filament": map[string]string{"name": strings.Repeat("Long filament name ", 30)}}
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := new(module)
+	s := &spoolman{base: "http://spoolman", client: &http.Client{Transport: testTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(data))}, nil
+	})}}
+	m.spool.Store(s)
+	got := assertLargeReadPages[spool](t, m, "/spools")
+	if len(got) != len(rows) || got[0].ID != 1 || got[len(got)-1].ID != len(rows) {
+		t.Fatalf("inventory pages returned %d rows", len(got))
+	}
 }

@@ -1,8 +1,8 @@
 <script>
   import SelectMenu from './select-menu.js';
   import { colourGroup } from './filament.js';
-  let {t, spools, disabled, showFavorites, material = $bindable(''), color = $bindable(''),
-    vendor = $bindable(''), onlyFavorites = $bindable(false)} = $props();
+  let {t, spools, disabled, material = $bindable(''), color = $bindable(''),
+    vendor = $bindable('')} = $props();
   const collator = new Intl.Collator(undefined, {sensitivity:'base'});
   const values = (field) => [...new Set(spools.map(field).filter(Boolean))]
     .sort((a,b) => collator.compare(a,b));
@@ -19,14 +19,8 @@
     options={[{value:'',label:t('pickerAllColors')}, ...colors.map((group) => ({value:group,label:t('color_' + group)}))]} />
   <SelectMenu label={t('vendor')} bind:value={vendor} {disabled} compact
     options={[{value:'',label:t('pickerAllVendors')}, ...vendors.map((name) => ({value:name,label:name}))]} />
-  {#if showFavorites}
-    <button type="button" aria-pressed={onlyFavorites} {disabled} onclick={() => onlyFavorites = !onlyFavorites}>★ {t('favorites')}</button>
-  {/if}
 </div>
 
 <style>
   .filters { font-size:.8rem; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,6rem),1fr)); gap:.35rem; width:100%; }
-  button { box-sizing:border-box; width:100%; min-width:0; height:2.1rem; font:inherit; color:inherit; background:var(--surface,Canvas); border:1px solid var(--border,#888); border-radius:.5rem; padding:.25rem .4rem; }
-  button[aria-pressed="true"] { border-color:#ff733e; }
-  button:disabled { opacity:.55; }
 </style>

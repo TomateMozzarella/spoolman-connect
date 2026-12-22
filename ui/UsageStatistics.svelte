@@ -147,7 +147,7 @@
     <div class="card-metrics">
       <div>
         <strong class="quantity">{cardPeriod.total.mm > 0 ? amount(value(cardPeriod.total)) : '—'}</strong>
-        <span>{t('statsDailyAverage')} · {cardPeriod.total.mm > 0 ? amount(value(cardPeriod.total) / cardPeriod.days) : '—'}</span>
+        {#if variant !== 'total'}<span>{t('statsDailyAverage')} · {cardPeriod.total.mm > 0 ? amount(value(cardPeriod.total) / cardPeriod.days) : '—'}</span>{/if}
       </div>
       {#if variant === 'trend' && topMaterial}
         <div><strong>{topMaterial[0]}</strong><span>{t('statsTopMaterial')} · {amount(value(topMaterial[1]))}</span></div>
@@ -156,7 +156,7 @@
     {#if units === 'g' && cardPeriod.total.unknown > 0}
       <small>{number.format(cardPeriod.total.unknown)} mm · {t('statsMissingMass')}</small>
     {/if}
-    {@render timeline(trend(cardPeriod.days), variant === 'compact')}
+    {#if variant !== 'total'}{@render timeline(trend(cardPeriod.days), variant === 'compact')}{/if}
   {:else}
     <div class="printer-filter">
       <SelectMenu label={t('printer')} bind:value={printer} fit height="calc(1lh + .7rem + 2px)"

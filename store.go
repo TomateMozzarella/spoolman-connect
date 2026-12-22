@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/tomatemozzarella/spoolman-connect/internal/jsonstore"
+	"github.com/tomatemozzarella/spoolman-connect/internal/storage"
 )
 
 // Runtime snapshots can outlive settings changes and still reference the same files.
@@ -58,18 +60,29 @@ func (s *spoolman) lockSpool(id int) func() {
 	return lock.Unlock
 }
 
-func (s *spoolman) load(key string) (a assignment, err error) {
-	if s.storeLocks != nil {
+func (s *spoolman) load(key string) (assignment, error) {
+	return s.loadParts(context.Background(), key, true, true)
+}
+func (s *spoolman) loadParts(ctx context.Context, key string, history, days bool) (assignment, error) {
+	a, _, err := s.loadPartsExisting(ctx, key, history, days)
+	return a, err
+}
+func (s *spoolman) loadPartsExisting(ctx context.Context, key string, history, days bool) (a assignment, exists bool, err error) {
+	if s.storeLocks != nil && s.database == nil {
 		s.storeLocks.files.RLock()
 		defer s.storeLocks.files.RUnlock()
 	}
-	a, _, err = readAssignment(s.directory, key, 0)
+	if s.database != nil {
+		a, _, err = decodeDatabasePosition(s.database.PositionParts(ctx, key, 0, history, days))
+	} else {
+		a, _, err = s.readPosition(key, 0)
+	}
 	if errors.Is(err, os.ErrNotExist) {
-		return a, nil
+		return a, false, nil
 	}
 	if err != nil {
 		logFailure("assignment_read_failed", err, "assignment=%q", key)
-		return a, err
+		return a, false, err
 	}
 	if a.Pending > 0 && a.PendingReason == "offline" && s.connectionID != "" {
 		source := a.ConnectionID
@@ -81,7 +94,7 @@ func (s *spoolman) load(key string) (a assignment, err error) {
 			a.Attempt = nil
 		}
 	}
-	return a, nil
+	return a, true, nil
 }
 
 func readStoredAssignment(directory, key string) (storedAssignment, int64, error) {
@@ -187,17 +200,36 @@ func readAssignment(directory, key string, limit int64) (assignment, int64, erro
 // The position lock serializes changes to this record. The file lock protects
 // readers during replacement on systems that cannot rename an open file.
 func (s *spoolman) save(key string, a assignment) error {
+	return s.saveContext(context.Background(), key, a, false)
+}
+
+func (s *spoolman) saveContext(ctx context.Context, key string, a assignment, headOnly bool) (err error) {
+	a.ConnectionID = s.connectionID
+	defer func() {
+		if err != nil {
+			logFailure("assignment_write_failed", err, "assignment=%q version=%d spool=%d pending_spool=%d", key, a.Version, a.SpoolID, a.PendingSpool)
+		}
+	}()
+	if s.database != nil {
+		return s.database.Update(ctx, func(tx *storage.Write) error {
+			if !headOnly {
+				return saveDatabasePosition(tx, key, a)
+			}
+			head, err := databaseHead(a)
+			if err != nil {
+				return err
+			}
+			return tx.SaveHead(key, head)
+		})
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s.storeLocks != nil {
 		s.storeLocks.files.Lock()
 		defer s.storeLocks.files.Unlock()
 	}
-	a.ConnectionID = s.connectionID
-	err := writeAssignment(s.directory, key, a)
-	if err != nil {
-		logFailure("assignment_write_failed", err, "assignment=%q version=%d spool=%d pending_spool=%d",
-			key, a.Version, a.SpoolID, a.PendingSpool)
-	}
-	return err
+	return writeAssignment(s.directory, key, a)
 }
 
 func usageSnapshotName(key, ref string) string {

@@ -7,21 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
 	"log"
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/prusa3d/prusa-connect/sdk/accessapi"
 	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
-	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 )
 
@@ -53,24 +50,29 @@ type position struct {
 func (m *module) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /positions", m.listPositions)
-	mux.HandleFunc("GET /spools", requirePrincipal(m.listSpools))
+	mux.HandleFunc("GET /spools", httpapi.RequirePrincipal(m.listSpools))
 	mux.HandleFunc("GET /usage-statistics", m.usageStatistics)
 	mux.HandleFunc("GET /usage-statistics/by-printer", m.printerUsageStatistics)
 	mux.HandleFunc("DELETE /usage-statistics", m.resetUsageStatistics)
-	mux.HandleFunc("GET /inventory-policy", requirePrincipal(m.inventoryPolicy))
+	mux.HandleFunc("GET /inventory-policy", httpapi.RequirePrincipal(m.inventoryPolicy))
 	mux.HandleFunc("GET /preferences", m.preferences)
+	mux.HandleFunc("GET /personal-settings", m.personalSettings)
+	mux.HandleFunc("PUT /personal-settings", m.personalSettings)
 	mux.HandleFunc("PUT /preferences", m.preferences)
 	mux.HandleFunc("GET /data-backup", m.dataBackup)
 	mux.HandleFunc("POST /data-backup/transfer", m.transferBackup)
+	mux.HandleFunc("POST /data-backup/uploads", m.beginBackupUpload)
+	mux.HandleFunc("PUT /data-backup/uploads/{transfer}", m.appendBackupUpload)
+	mux.HandleFunc("GET /data-backup/downloads/{transfer}", m.readBackupDownload)
 	mux.HandleFunc("POST /data-backup/preview", m.previewBackup)
 	mux.HandleFunc("POST /data-backup/restore", m.restoreBackup)
 	mux.HandleFunc("PATCH /spools/{id}", m.editSpool)
-	mux.HandleFunc("GET /print-policy", requirePrincipal(func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /print-policy", httpapi.RequirePrincipal(func(w http.ResponseWriter, _ *http.Request) {
 		policy := m.printPolicy.Load()
 		if policy == nil {
 			policy = &printPreferences{Confirm: true, MaterialWarning: true, SpoolSuggestions: true, UsageUnit: "g"}
 		}
-		jsonResponse(w, policy)
+		httpapi.JSONResponse(w, policy)
 	}))
 	mux.HandleFunc("POST /positions", m.assign)
 	mux.HandleFunc("PUT /positions/assignment", m.positionAction("assignment"))
@@ -80,48 +82,14 @@ func (m *module) routes() http.Handler {
 	return mux
 }
 
-func requirePrincipal(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if routesapi.PrincipalOf(r) == "" {
-			problem(w, http.StatusForbidden, "Sign-in is required.")
-			return
-		}
-		next(w, r)
-	}
-}
-
-func jsonResponse(w http.ResponseWriter, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(body)
-}
-
-func decodeJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(dst) == nil && decoder.Decode(new(any)) == io.EOF
-}
-
-func problem(w http.ResponseWriter, status int, detail string) {
-	codedProblem(w, status, "REQUEST_FAILED", detail)
-}
-
-func codedProblem(w http.ResponseWriter, status int, code, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type": "about:blank", "title": http.StatusText(status), "status": status,
-		"detail": detail, "code": "spoolman-connect/" + code,
-	})
-}
-
 func (m *module) listSpools(w http.ResponseWriter, r *http.Request) {
 	s := m.spool.Load()
 	if s == nil {
-		codedProblem(w, 409, "UNCONFIGURED", "Set the Spoolman address in the extension settings.")
+		httpapi.CodedProblem(w, 409, "UNCONFIGURED", "Set the Spoolman address in the extension settings.")
 		return
 	}
 	if s.invalid {
-		codedProblem(w, 422, "INVALID_URL", "Enter a valid HTTP or HTTPS address.")
+		httpapi.CodedProblem(w, 422, "INVALID_URL", "Enter a valid HTTP or HTTPS address.")
 		return
 	}
 	spools := []spool{}
@@ -130,7 +98,7 @@ func (m *module) listSpools(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, context.Canceled) {
 			logFailure("inventory_read_failed", err, "source=spoolman")
 		}
-		codedProblem(w, 502, "UPSTREAM", "The spool inventory could not be loaded from Spoolman.")
+		httpapi.CodedProblem(w, 502, "UPSTREAM", "The spool inventory could not be loaded from Spoolman.")
 		return
 	}
 	if !s.inventoryOK.Swap(true) {
@@ -139,7 +107,18 @@ func (m *module) listSpools(w http.ResponseWriter, r *http.Request) {
 	for _, roll := range spools {
 		s.rememberMass(roll)
 	}
-	jsonResponse(w, spools)
+	offset, paged, ok := httpapi.ReadPageOffset(w, r)
+	if !ok {
+		return
+	}
+	httpapi.WriteReadPage(w, r, spools, offset, paged, func(yield func(spool) bool) {
+		slices.SortFunc(spools, func(a, b spool) int { return cmp.Compare(a.ID, b.ID) })
+		for _, roll := range spools {
+			if !yield(roll) {
+				return
+			}
+		}
+	})
 }
 
 func (m *module) canEditInventory(r *http.Request) bool {
@@ -164,7 +143,7 @@ func (m *module) inventoryPolicy(w http.ResponseWriter, r *http.Request) {
 			result["spoolman_url"] = endpoint.Scheme + "://" + endpoint.Host
 		}
 	}
-	jsonResponse(w, result)
+	httpapi.JSONResponse(w, result)
 }
 
 type spoolEdit struct {
@@ -176,41 +155,41 @@ type spoolEdit struct {
 
 func (m *module) editSpool(w http.ResponseWriter, r *http.Request) {
 	if !m.canEditInventory(r) {
-		codedProblem(w, 403, "INVENTORY_PERMISSION", "Permission to edit the inventory is required.")
+		httpapi.CodedProblem(w, 403, "INVENTORY_PERMISSION", "Permission to edit the inventory is required.")
 		return
 	}
 	id, err := strconv.Atoi(r.PathValue("id"))
 	var patch spoolEdit
-	if err != nil || id <= 0 || !decodeJSON(w, r, 16<<10, &patch) ||
+	if err != nil || id <= 0 || !httpapi.DecodeJSON(w, r, 16<<10, &patch) ||
 		(patch.Location == nil && patch.Comment == nil && patch.Remaining == nil && !patch.Archived) ||
 		(patch.Comment != nil && utf8.RuneCountInString(*patch.Comment) > 1024) ||
 		(patch.Location != nil && utf8.RuneCountInString(*patch.Location) > 256) ||
 		(patch.Remaining != nil && *patch.Remaining < 0) {
-		problem(w, 400, "Invalid inventory change.")
+		httpapi.Problem(w, 400, "Invalid inventory change.")
 		return
 	}
 	s := m.spool.Load()
 	if s == nil || s.invalid {
-		problem(w, 503, "The Spoolman address is unavailable.")
+		httpapi.Problem(w, 503, "The Spoolman address is unavailable.")
 		return
 	}
 	path := fmt.Sprintf("/%d", id)
 	m.writes.RLock()
 	defer m.writes.RUnlock()
 	if m.spool.Load() != s {
-		problem(w, 409, "The Spoolman configuration has changed. Refresh the view.")
+		httpapi.Problem(w, 409, "The Spoolman configuration has changed. Refresh the view.")
 		return
 	}
 	unlock := s.lockSpool(id)
 	defer unlock()
 	if patch.Archived {
-		inUse, err := s.spoolInUse(id)
+		inUse, err := s.spoolInUseContext(r.Context(), id)
 		if err != nil {
-			problem(w, 503, "The saved assignments could not be checked.")
+			httpapi.Problem(w, 503, "The saved assignments could not be checked.")
 			return
 		}
 		if inUse {
-			codedProblem(w, 409, "SPOOL_IN_USE", "Remove all assignments and resolve any pending bookings for this spool first.")
+			httpapi.CodedProblem(w, 409, "SPOOL_IN_USE", "Remove all assignments and resolve any pending bookings for this spool first.")
 			return
 		}
 	}
@@ -220,7 +199,7 @@ func (m *module) editSpool(w http.ResponseWriter, r *http.Request) {
 	data, _ := json.Marshal(patch)
 	if err := s.request(r.Context(), http.MethodPatch, path, bytes.NewReader(data), nil); err != nil {
 		logFailure("inventory_update_failed", err, "spool=%d", id)
-		problem(w, 502, "Spoolman could not save the inventory change.")
+		httpapi.Problem(w, 502, "Spoolman could not save the inventory change.")
 		return
 	}
 	if patch.Remaining != nil {
@@ -230,47 +209,39 @@ func (m *module) editSpool(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Spoolman event=inventory_update spool=%d location_changed=%t comment_changed=%t archived=%t",
 			id, patch.Location != nil, patch.Comment != nil, patch.Archived)
 	}
-	jsonResponse(w, map[string]bool{"saved": true})
+	httpapi.JSONResponse(w, map[string]bool{"saved": true})
 }
 
 func validRemaining(w http.ResponseWriter, ctx context.Context, s *spoolman, path string, id int, remaining float64) bool {
 	var current spool
 	if err := s.request(ctx, http.MethodGet, path, nil, &current); err != nil {
 		logFailure("inventory_read_failed", err, "source=edit spool=%d", id)
-		problem(w, 502, "The spool could not be loaded.")
+		httpapi.Problem(w, 502, "The spool could not be loaded.")
 		return false
 	}
 	if current.Initial == nil || remaining > *current.Initial {
-		codedProblem(w, 422, "INVALID_WEIGHT", "Remaining weight requires a known initial weight and cannot exceed it.")
+		httpapi.CodedProblem(w, 422, "INVALID_WEIGHT", "Remaining weight requires a known initial weight and cannot exceed it.")
 		return false
 	}
 	return true
 }
 
 func (s *spoolman) spoolInUse(id int) (bool, error) {
+	return s.spoolInUseContext(context.Background(), id)
+}
+func (s *spoolman) spoolInUseContext(ctx context.Context, id int) (bool, error) {
+	if s.database != nil {
+		return s.database.SpoolInUse(ctx, id)
+	}
 	if s.storeLocks != nil {
 		s.storeLocks.files.RLock()
 		defer s.storeLocks.files.RUnlock()
 	}
-	files, err := os.ReadDir(s.directory)
+	heads, err := s.positionHeads(ctx)
 	if err != nil {
 		return false, err
 	}
-	for _, file := range files {
-		if !assignmentFilename.MatchString(file.Name()) {
-			continue
-		}
-		info, err := file.Info()
-		if err != nil {
-			return false, err
-		}
-		if !info.Mode().IsRegular() {
-			return false, errors.New("invalid assignment file")
-		}
-		a, _, err := readStoredAssignment(s.directory, file.Name())
-		if err != nil {
-			return false, err
-		}
+	for _, a := range heads {
 		if a.SpoolID == id || (a.Pending > 0 && a.PendingSpool == id) {
 			return true, nil
 		}
@@ -281,10 +252,10 @@ func (s *spoolman) spoolInUse(id int) (bool, error) {
 func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 	principal := routesapi.PrincipalOf(r)
 	if principal == "" {
-		problem(w, http.StatusForbidden, "Sign-in is required to list printers.")
+		httpapi.Problem(w, http.StatusForbidden, "Sign-in is required to list printers.")
 		return
 	}
-	offset, paged, ok := readPageOffset(w, r)
+	offset, paged, ok := httpapi.ReadPageOffset(w, r)
 	if !ok {
 		return
 	}
@@ -292,7 +263,7 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		logFailure("device_list_failed", err, "source=positions")
-		problem(w, 503, "The printer list could not be loaded.")
+		httpapi.Problem(w, 503, "The printer list could not be loaded.")
 		return
 	}
 	rows := []position{}
@@ -310,9 +281,9 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 			row := position{Device: d.ID, Name: d.Name, Model: d.Model, Tool: string(t.ID), Connected: d.Connected, Printing: printing, Paused: paused, HasOdometer: readingFor(t) != nil}
 			row.GCodeTools = gcodeTools(tree, t.ID)
 			if s != nil && !s.invalid {
-				a, err := s.load(assignmentKey(s, d.ID, row.Tool))
+				a, err := s.loadParts(r.Context(), assignmentKey(s, d.ID, row.Tool), true, false)
 				if err != nil {
-					problem(w, 503, "The saved spool assignments could not be loaded.")
+					httpapi.Problem(w, 503, "The saved spool assignments could not be loaded.")
 					return
 				}
 				row.SpoolID, row.Pending, row.Version = a.SpoolID, a.Pending, a.Version
@@ -331,7 +302,7 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, row)
 		}
 	}
-	writeReadPage(w, rows, offset, paged, func(yield func(position) bool) {
+	httpapi.WriteReadPage(w, r, rows, offset, paged, func(yield func(position) bool) {
 		slices.SortFunc(rows, func(a, b position) int {
 			if a.Device == b.Device {
 				return cmp.Compare(a.Tool, b.Tool)
@@ -410,7 +381,7 @@ func readPositionChange(w http.ResponseWriter, r *http.Request, action string) (
 			Revision *uint64 `json:"assignment_version,omitempty"`
 			Source   string  `json:"source,omitempty"`
 		}
-		if !decodeJSON(w, r, limit, &input) || input.SpoolID == nil {
+		if !httpapi.DecodeJSON(w, r, limit, &input) || input.SpoolID == nil {
 			return change{}, false
 		}
 		return change{Device: input.Device, Tool: input.Tool, Version: input.Version,
@@ -421,18 +392,18 @@ func readPositionChange(w http.ResponseWriter, r *http.Request, action string) (
 			SpoolID *int   `json:"spool_id"`
 			Print   string `json:"print,omitempty"`
 		}
-		if !decodeJSON(w, r, limit, &input) || input.SpoolID == nil {
+		if !httpapi.DecodeJSON(w, r, limit, &input) || input.SpoolID == nil {
 			return change{}, false
 		}
 		return change{Device: input.Device, Tool: input.Tool, Version: input.Version,
 			SpoolID: *input.SpoolID, Print: input.Print, Book: true}, true
 	case "acknowledge", "retry":
 		var input positionVersionRequest
-		ok := decodeJSON(w, r, limit, &input)
+		ok := httpapi.DecodeJSON(w, r, limit, &input)
 		return change{Device: input.Device, Tool: input.Tool, Version: input.Version, Resolve: true, Retry: action == "retry"}, ok
 	default:
 		var input change
-		ok := decodeJSON(w, r, limit, &input)
+		ok := httpapi.DecodeJSON(w, r, limit, &input)
 		return input, ok
 	}
 }
@@ -461,7 +432,7 @@ func (m *module) positionAction(action string) http.HandlerFunc {
 func (m *module) changePosition(w http.ResponseWriter, r *http.Request, action string) {
 	s := m.spool.Load()
 	if s == nil || s.invalid {
-		problem(w, 503, "The Spoolman address is missing from the extension settings.")
+		httpapi.Problem(w, 503, "The Spoolman address is missing from the extension settings.")
 		return
 	}
 	body, valid := readPositionChange(w, r, action)
@@ -470,47 +441,53 @@ func (m *module) changePosition(w http.ResponseWriter, r *http.Request, action s
 		(body.Retry && !body.Resolve) ||
 		(body.Print != "" && !body.Book) ||
 		(body.Source != "" && (body.Source != "preflight" || body.Book || body.Resolve || body.SpoolID == 0)) {
-		problem(w, 400, "Invalid spool assignment request.")
+		httpapi.Problem(w, 400, "Invalid spool assignment request.")
 		return
 	}
 	ctx := r.Context()
 	principal := routesapi.PrincipalOf(r)
 	if !m.canOperate(ctx, principal, body.Device) {
-		problem(w, 403, "Permission to operate this printer is required.")
+		httpapi.Problem(w, 403, "Permission to operate this printer is required.")
 		return
 	}
 	key := assignmentKey(s, body.Device, body.Tool)
 	unlock := m.lockPosition(key)
 	defer unlock()
-	a, err := s.load(key)
+	a, err := s.loadParts(ctx, key, false, false)
 	if err != nil {
-		problem(w, 503, "The spool assignment could not be loaded.")
+		httpapi.Problem(w, 503, "The spool assignment could not be loaded.")
 		return
 	}
+	a.ScopeID, a.DeviceID, a.ToolID = endpointID(s.seed()), body.Device, body.Tool
 	stale := a.Version != *body.Version
 	if !body.Book && !body.Resolve && body.Revision != nil {
 		stale = a.Revision != *body.Revision
 	}
 	if stale || m.spool.Load() != s {
-		problem(w, 409, "The spool assignment or booking has changed. Refresh the view.")
+		httpapi.Problem(w, 409, "The spool assignment or booking has changed. Refresh the view.")
 		return
 	}
+	if body.Resolve {
+		m.resolvePositionBooking(w, ctx, s, key, a, body)
+		return
+	}
+
 	mm := a.Unassigned
 	if body.Book {
 		if body.Print != "" {
 			mm = a.Prints[body.Print].MM
 		}
 		if a.Pending > 0 || mm <= 0 {
-			problem(w, 409, "There is no unassigned usage to book.")
+			httpapi.Problem(w, 409, "There is no unassigned usage to book.")
 			return
 		}
-	} else if !body.Resolve {
+	} else {
 		if a.Pending > 0 {
-			problem(w, 409, "Resolve the pending booking first.")
+			httpapi.Problem(w, 409, "Resolve the pending booking first.")
 			return
 		}
 		if body.SpoolID == a.SpoolID {
-			jsonResponse(w, map[string]bool{"saved": true})
+			httpapi.JSONResponse(w, map[string]bool{"saved": true})
 			return
 		}
 	}
@@ -527,120 +504,34 @@ func (m *module) changePosition(w http.ResponseWriter, r *http.Request, action s
 		var selected spool
 		if err := s.request(ctx, http.MethodGet, fmt.Sprintf("/%d", body.SpoolID), nil, &selected); err != nil {
 			logFailure("assignment_spool_read_failed", err, "device=%q tool=%q spool=%d", body.Device, body.Tool, body.SpoolID)
-			problem(w, 422, "This active spool could not be loaded from Spoolman.")
+			httpapi.Problem(w, 422, "This active spool could not be loaded from Spoolman.")
 			return
 		}
 		if selected.Archived || selected.ID != body.SpoolID {
 			log.Printf("Spoolman event=assignment_spool_unavailable device=%q tool=%q spool=%d archived=%t",
 				body.Device, body.Tool, body.SpoolID, selected.Archived)
-			problem(w, 422, "This active spool could not be loaded from Spoolman.")
+			httpapi.Problem(w, 422, "This active spool could not be loaded from Spoolman.")
 			return
 		}
 		s.rememberMass(selected)
 	}
-	previousSpool, previousPending, pendingSpool := a.SpoolID, a.Pending, a.PendingSpool
-	if pendingSpool == 0 {
-		pendingSpool = a.SpoolID
-	}
+	previousSpool := a.SpoolID
 	source := body.Source
 	if source == "" {
 		source = "tool_assignment"
 	}
 	if body.Book {
-		if body.Print == "" {
-			a.Unassigned = 0
-		} else {
-			a.PendingPrint = a.Prints[body.Print]
-			delete(a.Prints, body.Print)
-		}
-		a.Pending, a.PendingSpool = mm, body.SpoolID
-		a.Version++
-		if err := s.save(key, a); err != nil {
-			problem(w, 503, "The booking could not be saved.")
-			return
-		}
-		releaseSpool()
-		releaseSpool = nil
-		m.wakeEndpoint()
-		if err := s.finishBooking(context.WithoutCancel(ctx), key, a); err != nil {
-			if errors.Is(err, errBookingQueued) {
-				jsonResponse(w, map[string]bool{"saved": true})
-				return
-			}
-			logFailure("manual_booking_review", err, "device=%q tool=%q spool=%d usage=%q job=%q",
-				body.Device, body.Tool, a.PendingSpool, s.usageLabel(a.PendingSpool, mm), body.Print)
-			codedProblem(w, 502, "BOOKING_REVIEW", "Check the booking in Spoolman before acknowledging it.")
-			return
-		}
-		if !s.quietBookings {
-			log.Printf("Spoolman event=manual_booking device=%q tool=%q spool=%d usage=%q print=%q",
-				body.Device, body.Tool, a.PendingSpool, s.usageLabel(a.PendingSpool, mm), body.Print)
-		}
-		jsonResponse(w, map[string]bool{"saved": true})
+		m.bookPositionUsage(w, ctx, s, key, a, body, mm, func() { releaseSpool(); releaseSpool = nil })
 		return
-	} else if body.Resolve {
-		if a.Pending <= 0 || a.PendingReason == "offline" {
-			problem(w, 409, "The booking has changed. Refresh the view.")
-			return
-		}
-		if body.Retry {
-			if err := s.retryReviewedBooking(ctx, key, a); err != nil && !errors.Is(err, errBookingQueued) {
-				logFailure("manual_retry_needs_review", err, "device=%q tool=%q spool=%d", body.Device, body.Tool, a.debitSpool())
-				codedProblem(w, 502, "BOOKING_REVIEW", "Check again whether Spoolman booked the usage.")
-				return
-			}
-			jsonResponse(w, map[string]bool{"saved": true})
-			return
-		}
-		if _, cached := s.profiles.Load(a.debitSpool()); !cached {
-			if _, err := s.bookingRoll(ctx, a.debitSpool()); err != nil {
-				logFailure("booking_profile_unavailable", err, "spool=%d", a.debitSpool())
-			}
-		}
-		a = s.completeBooking(a, "reviewed")
-	} else {
-		d, err := m.fleet.Get(ctx, deviceapi.GetParams{ID: body.Device, Principal: principal})
-		if err != nil {
-			logFailure("assignment_device_read_failed", err, "device=%q tool=%q", body.Device, body.Tool)
-		}
-		if err != nil || d.Retired {
-			problem(w, 404, "This printer is unavailable.")
-			return
-		}
-		found := false
-		var current *reading
-		for _, t := range positions(d) {
-			if string(t.ID) == body.Tool {
-				found = true
-				if d.Connected {
-					current = jobReading(d, t)
-				}
-				break
-			}
-		}
-		if body.SpoolID > 0 && !found {
-			problem(w, 409, "This filament position is currently unavailable.")
-			return
-		}
-		var state string
-		_ = json.Unmarshal(d.State["/state"], &state)
-		if a.SpoolID > 0 && d.Connected && activeJobState(state) {
-			if !strings.EqualFold(state, "PAUSED") {
-				codedProblem(w, 409, "PAUSE_REQUIRED", "Pause the print before changing the spool.")
-				return
-			}
-			if current == nil || a.Baseline == nil || current.Epoch != a.Baseline.Epoch || current.Tag != a.Baseline.Tag {
-				codedProblem(w, 409, "NO_SWITCH_COUNTER", "Changing this spool requires a continuous filament counter for the previous spool.")
-				return
-			}
-		}
-		a = switchAssignment(a, body.SpoolID, current, time.Now().UnixNano())
 	}
-	if !body.Resolve {
-		a.Version++
+	a, ok := m.validatePositionSwitch(w, ctx, principal, body, a)
+	if !ok {
+		return
 	}
-	if err := s.save(key, a); err != nil {
-		problem(w, 503, "The spool assignment could not be saved.")
+
+	a.Version++
+	if err := s.saveContext(ctx, key, a, true); err != nil {
+		httpapi.Problem(w, 503, "The spool assignment could not be saved.")
 		return
 	}
 	if releaseSpool != nil {
@@ -648,28 +539,23 @@ func (m *module) changePosition(w http.ResponseWriter, r *http.Request, action s
 		releaseSpool = nil
 		m.wakeEndpoint()
 	}
-	if !body.Resolve && a.Pending > 0 {
+	if a.Pending > 0 {
 		if err := s.finishBooking(context.WithoutCancel(ctx), key, a); err != nil {
 			if errors.Is(err, errBookingQueued) {
-				jsonResponse(w, map[string]bool{"saved": true})
+				httpapi.JSONResponse(w, map[string]bool{"saved": true})
 				return
 			}
 			logFailure("assignment_saved_booking_needs_review", err, "device=%q tool=%q old_spool=%d new_spool=%d source=%s usage=%q",
 				body.Device, body.Tool, previousSpool, a.SpoolID, source, s.usageLabel(previousSpool, a.Pending))
-			codedProblem(w, 502, "CHANGE_BOOKING_REVIEW", "The assignment was saved. Check the deduction for the previous spool.")
+			httpapi.CodedProblem(w, 502, "CHANGE_BOOKING_REVIEW", "The assignment was saved. Check the deduction for the previous spool.")
 			return
 		}
 	}
-	if body.Resolve {
-		log.Printf("Spoolman event=booking_acknowledged device=%q tool=%q spool=%d usage=%q",
-			body.Device, body.Tool, pendingSpool, s.usageLabel(pendingSpool, previousPending))
-	} else {
-		log.Printf("Spoolman event=assignment_saved device=%q tool=%q old_spool=%d new_spool=%d source=%s",
-			body.Device, body.Tool, previousSpool, a.SpoolID, source)
-		if a.Pending > 0 && !s.quietBookings {
-			log.Printf("Spoolman event=switch_booking device=%q tool=%q spool=%d usage=%q",
-				body.Device, body.Tool, previousSpool, s.usageLabel(previousSpool, a.Pending))
-		}
+	log.Printf("Spoolman event=assignment_saved device=%q tool=%q old_spool=%d new_spool=%d source=%s",
+		body.Device, body.Tool, previousSpool, a.SpoolID, source)
+	if a.Pending > 0 && !s.quietBookings {
+		log.Printf("Spoolman event=switch_booking device=%q tool=%q spool=%d usage=%q",
+			body.Device, body.Tool, previousSpool, s.usageLabel(previousSpool, a.Pending))
 	}
-	jsonResponse(w, map[string]bool{"saved": true})
+	httpapi.JSONResponse(w, map[string]bool{"saved": true})
 }

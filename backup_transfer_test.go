@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +45,8 @@ func TestLargeBackupTransferAndRestoreAcrossSpoolmanAddresses(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		params, err := json.Marshal(routesapi.Request{Method: method, Path: path, Principal: owner, Body: raw})
+		route, query, _ := strings.Cut(path, "?")
+		params, err := json.Marshal(routesapi.Request{Method: method, Path: route, Query: query, Principal: owner, Body: raw})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +86,7 @@ func TestLargeBackupTransferAndRestoreAcrossSpoolmanAddresses(t *testing.T) {
 		t.Fatalf("another principal got a download part: %d", res.Status)
 	}
 	var upload backupPart
-	decode(call(target, "POST", "/data-backup/transfer", "owner", backupPart{Size: download.Size}), &upload)
+	decode(call(target, "POST", "/data-backup/uploads", "owner", backupPart{Size: download.Size}), &upload)
 	req := backupRequest{Upload: upload.Transfer}
 	if res := call(target, "POST", "/data-backup/preview", "owner", req); res.Status != http.StatusConflict {
 		t.Fatalf("incomplete upload accepted: %d", res.Status)
@@ -91,14 +94,14 @@ func TestLargeBackupTransferAndRestoreAcrossSpoolmanAddresses(t *testing.T) {
 	var archive bytes.Buffer
 	for offset := 0; offset < download.Size; {
 		var part backupPart
-		decode(call(source, "POST", "/data-backup/transfer", "owner", backupPart{Transfer: download.Transfer, Offset: offset}), &part)
+		decode(call(source, "GET", fmt.Sprintf("/data-backup/downloads/%s?offset=%d", download.Transfer, offset), "owner", nil), &part)
 		if len(part.Data) != min(backuptransfer.ChunkSize, download.Size-offset) {
 			t.Fatal("incorrect chunk length")
 		}
 		archive.Write(part.Data)
-		part.Transfer, part.Offset = upload.Transfer, offset
+		part.Transfer, part.Offset = "", offset
 		var ack map[string]int
-		decode(call(target, "POST", "/data-backup/transfer", "owner", part), &ack)
+		decode(call(target, "PUT", "/data-backup/uploads/"+upload.Transfer, "owner", part), &ack)
 		offset += len(part.Data)
 		if ack["received"] != offset {
 			t.Fatal("incorrect acknowledgement")

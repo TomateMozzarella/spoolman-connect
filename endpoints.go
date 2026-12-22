@@ -10,10 +10,9 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/tomatemozzarella/spoolman-connect/internal/jsonstore"
+	"github.com/tomatemozzarella/spoolman-connect/internal/storage"
 )
 
 const endpointFile = "spoolman-endpoints.json"
@@ -44,8 +43,12 @@ func (mark inventoryMark) matches(known inventoryMark) bool {
 func endpointID(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
 
 func readEndpointRegistry(directory string) (endpointRegistry, error) {
+	return loadEndpointRegistry(context.Background(), nil, directory)
+}
+
+func loadEndpointRegistry(ctx context.Context, db *storage.Store, directory string) (endpointRegistry, error) {
 	registry := endpointRegistry{Scopes: make(map[string]string), Inventories: make(map[string]inventoryMark)}
-	raw, err := os.ReadFile(filepath.Join(directory, endpointFile))
+	raw, err := readMetadataContext(ctx, db, directory, endpointFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return registry, nil
 	}
@@ -83,7 +86,7 @@ func (s *spoolman) inventoryIdentity(ctx context.Context) (inventoryMark, error)
 // for printers absent during migration. The seed belongs to this private
 // registry and is never returned in API payloads or included in backups.
 func (s *spoolman) bindEndpoint(ctx context.Context, directory string) error {
-	registry, err := readEndpointRegistry(directory)
+	registry, err := loadEndpointRegistry(ctx, s.database, directory)
 	if err != nil {
 		return err
 	}
@@ -122,7 +125,7 @@ func (s *spoolman) bindEndpoint(ctx context.Context, directory string) error {
 					}
 				}
 				if scope != s.base {
-					verified, err := s.verifyAssignedInventory(registry, scope, mark)
+					verified, err := s.verifyAssignedInventory(ctx, registry, scope, mark)
 					if err != nil {
 						return err
 					}
@@ -144,42 +147,37 @@ func (s *spoolman) bindEndpoint(ctx context.Context, directory string) error {
 	s.connectionID = id
 	if registry.Active != id {
 		registry.Active = id
-		if err := writeJSON(directory, endpointFile, registry); err != nil {
+		if err := updateMetadataContext(ctx, s.database, directory, endpointFile, registry); err != nil {
 			return err
 		}
 	}
-	return s.loadStatisticsGeneration()
+	if s.database != nil {
+		profiles, err := s.database.Profiles(ctx, endpointID(s.seed()))
+		if err != nil {
+			return err
+		}
+		for _, p := range profiles {
+			s.profiles.Store(p.ID, filamentProfile{gramsPerMM: p.GramsPerMM, material: p.Material, color: p.Color})
+		}
+	}
+	return s.loadStatisticsGenerationContext(ctx)
 }
 
 // A checkpoint can predate an assignment. A matching inventory alone is
 // insufficient if the checkpoint never observed one of its assigned spool IDs.
-func (s *spoolman) verifyAssignedInventory(registry endpointRegistry, scope string, current inventoryMark) (bool, error) {
+func (s *spoolman) verifyAssignedInventory(ctx context.Context, registry endpointRegistry, scope string, current inventoryMark) (bool, error) {
 	known := registry.Inventories[endpointID(scope)]
 	verified := func(id int) bool { return id == 0 || known[id] != "" && current[id] == known[id] }
-	entries, err := os.ReadDir(s.directory)
+	heads, err := s.positionHeads(ctx)
 	if err != nil {
 		return false, err
 	}
-	for _, entry := range entries {
-		if !assignmentFilename.MatchString(entry.Name()) {
-			continue
-		}
-		regular, err := jsonstore.RegularFile(entry)
-		if err != nil {
-			return false, err
-		}
-		if !regular {
-			return false, errors.New("invalid assignment file")
-		}
-		state, _, err := readStoredAssignment(s.directory, entry.Name())
-		if err != nil {
-			return false, err
-		}
+	for _, state := range heads {
 		if other := registry.Scopes[state.ConnectionID]; other != "" && other != scope {
 			continue
 		}
 		if !verified(state.SpoolID) ||
-			state.Pending > 0 && (state.debitSpool() <= 0 || !verified(state.debitSpool())) {
+			state.Pending > 0 && (state.DebitSpool() <= 0 || !verified(state.DebitSpool())) {
 			return false, nil
 		}
 	}
@@ -218,7 +216,7 @@ func (m *module) observeEndpoint(ctx context.Context) {
 		if lastSpool == s && maps.Equal(lastMark, mark) {
 			continue
 		}
-		if err := m.rememberInventory(s, mark); err != nil {
+		if err := m.rememberInventoryContext(ctx, s, mark); err != nil {
 			logFailure("endpoint_identity_save_failed", err, "")
 		} else {
 			lastSpool, lastMark = s, mark
@@ -227,12 +225,15 @@ func (m *module) observeEndpoint(ctx context.Context) {
 }
 
 func (m *module) rememberInventory(s *spoolman, mark inventoryMark) error {
+	return m.rememberInventoryContext(context.Background(), s, mark)
+}
+func (m *module) rememberInventoryContext(ctx context.Context, s *spoolman, mark inventoryMark) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	if m.spool.Load() != s {
 		return nil
 	}
-	registry, err := readEndpointRegistry(m.dataDirectory)
+	registry, err := loadEndpointRegistry(ctx, s.database, m.dataDirectory)
 	if err != nil {
 		return err
 	}
@@ -241,5 +242,5 @@ func (m *module) rememberInventory(s *spoolman, mark inventoryMark) error {
 		return nil
 	}
 	registry.Inventories[scope] = mark
-	return writeJSON(m.dataDirectory, endpointFile, registry)
+	return updateMetadataContext(ctx, s.database, m.dataDirectory, endpointFile, registry)
 }

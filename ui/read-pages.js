@@ -42,8 +42,9 @@ export function mergeUsage(total, printers, {id, name, date, usage}) {
 
 export async function collectReadPages(fetchPage, merge, result) {
   let offset = 0;
+  let prefix;
   do {
-    const page = await fetchPage(offset);
+    const page = await fetchPage(offset,prefix);
     if (offset === 0 && !Array.isArray(page?.items)) return page;
     if (!Array.isArray(page?.items)) throw new Error('Invalid read page');
     for (const item of page.items) merge(item);
@@ -51,5 +52,6 @@ export async function collectReadPages(fetchPage, merge, result) {
     if (next === undefined) return result();
     if (!Number.isSafeInteger(next) || next <= offset) throw new Error('Invalid read page offset');
     offset = next;
+    prefix = page.prefix;
   } while (true);
 }

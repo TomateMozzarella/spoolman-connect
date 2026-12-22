@@ -27,7 +27,7 @@ func (c trackingConnection) Subscribe(ctx context.Context, params busapi.Subscri
 
 var trackingEvents = []string{
 	event.TypeDeviceTelemetrySampled, event.TypeDeviceStateChanged, event.TypeDevicePresenceChanged,
-	event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled,
+	event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceRecordChanged, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled,
 }
 
 const trackingInterval = 10 * time.Second
@@ -53,7 +53,7 @@ func trackingWindow(window busapi.Window) trackingSignal {
 				continue
 			}
 			switch envelope.Type {
-			case event.TypeDeviceStateChanged, event.TypeDevicePresenceChanged, event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled:
+			case event.TypeDeviceStateChanged, event.TypeDevicePresenceChanged, event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceRecordChanged, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled:
 				signal.devices[origin.ID()] = true
 			case event.TypeDeviceTelemetrySampled:
 				var sample struct {
@@ -249,6 +249,11 @@ func (m *module) follow(ctx context.Context) {
 				case fleets <- trackingFleetSnapshot{current, devices, observed}:
 				case <-ctx.Done():
 				}
+				if err == nil {
+					cleanup, stop := context.WithTimeout(ctx, 30*time.Second)
+					defer stop()
+					m.checkRetiredPrinters(cleanup, current, devices)
+				}
 			})
 		}
 		for id, request := range pending {
@@ -292,7 +297,11 @@ func (m *module) samplePrinter(ctx context.Context, s *spoolman, id string, requ
 		}
 		device = &current
 	}
-	if device.ID == id && !device.Retired {
+	if device.ID == id && device.Retired {
+		m.pruneRetiredPrinter(ctx, s, id)
+		return
+	}
+	if device.ID == id {
 		m.samplePositions(ctx, s, []deviceapi.Device{*device}, started)
 	}
 }

@@ -34,12 +34,31 @@ func (s testPrinterService) Get(_ context.Context, args deviceapi.GetParams) (de
 }
 
 func TestStatisticsByPrinterUsesVisiblePrintersAndSeparateTotals(t *testing.T) {
+	for name, grant := range map[string]func(*testing.T, string) wirerpc.Grants{
+		"legacy":     nil,
+		"SQLite":     func(_ *testing.T, dir string) wirerpc.Grants { return sqliteGrants(dir) },
+		"PostgreSQL": postgresGrants,
+	} {
+		t.Run(name, func(t *testing.T) {
+			checkStatisticsByPrinter(t, grant)
+		})
+	}
+}
+
+func checkStatisticsByPrinter(t *testing.T, grant func(*testing.T, string) wirerpc.Grants) {
 	m := &module{fleet: testPrinterService{printers: []deviceapi.Device{
 		{ID: "one", Name: "One", State: map[string]json.RawMessage{"/tools/0/odometer_e": json.RawMessage("50")}},
 		{ID: "two", Name: "Two", State: map[string]json.RawMessage{"/tools/0/odometer_e": json.RawMessage("60")}},
 	}}}
 	s := &spoolman{base: "http://spoolman", directory: t.TempDir()}
 	m.spool.Store(s)
+	if grant != nil {
+		if _, err := m.configureReporting(t.Context(), settings{URL: "localhost:7912"}, grant(t, t.TempDir())); err != nil {
+			t.Fatal(err)
+		}
+		defer m.database.Close()
+		s = m.spool.Load()
+	}
 	date := time.Now().UTC().Format(time.DateOnly)
 	for id, mm := range map[string]float64{"one": 50, "two": 60} {
 		if err := s.save(assignmentKey(s, id, "0"), assignment{UsageDays: map[string]usageDay{
@@ -54,7 +73,7 @@ func TestStatisticsByPrinterUsesVisiblePrintersAndSeparateTotals(t *testing.T) {
 		Printers []printerUsage
 	}
 	if response.Status != http.StatusOK || json.Unmarshal(response.Body, &got) != nil ||
-		got.Total[date].Total.MM != 110 || len(got.Printers) != 2 ||
+		got.Total[date].Total.MM != 110 || got.Total[date].Materials["PLA"].MM != 110 || len(got.Printers) != 2 ||
 		got.Printers[0].Days[date].Total.MM != 50 || got.Printers[1].Days[date].Total.MM != 60 {
 		t.Fatalf("unexpected grouped response: %s", response.Body)
 	}
@@ -68,7 +87,7 @@ func TestStatisticsByPrinterUsesVisiblePrintersAndSeparateTotals(t *testing.T) {
 	}
 	response = value.(routesapi.Response)
 	if response.Status != http.StatusOK || json.Unmarshal(response.Body, &got) != nil ||
-		got.Total[date].Total.MM != 50 || len(got.Printers) != 1 || got.Printers[0].ID != "one" {
+		got.Total[date].Total.MM != 50 || got.Total[date].Materials["PLA"].MM != 50 || len(got.Printers) != 1 || got.Printers[0].ID != "one" {
 		t.Fatalf("unexpected scoped response: %s", response.Body)
 	}
 }
@@ -80,7 +99,7 @@ func TestUsageDayAggregationWithMissingCategories(t *testing.T) {
 		Colors:    map[string]usageTotals{"aabbcc": {MM: 20, Grams: 2}},
 	}
 	var sum usageDay
-	sum = sum.plus(first).plus(second).plus(second)
+	sum = sum.Add(first).Add(second).Add(second)
 	if sum.Total.MM != 50 || sum.Materials["PLA"].Grams != 4 ||
 		sum.Colors["aabbcc"].Grams != 4 || second.Materials["PLA"].Grams != 2 {
 		t.Fatalf("incorrect aggregate: %+v; source: %+v", sum, second)

@@ -11,59 +11,21 @@ import (
 	"math"
 	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
+	positionstate "github.com/tomatemozzarella/spoolman-connect/internal/position"
 )
 
-type reading struct {
-	MM    float64       `json:"mm"`
-	Epoch int64         `json:"epoch"`
-	Tag   string        `json:"tag,omitempty"`
-	Job   *printReading `json:"job,omitempty"`
-}
+type reading = positionstate.Reading
+type printReading = positionstate.PrintReading
+type openUsage = positionstate.OpenUsage
+type assignment = positionstate.Assignment
 
 var errBookingQueued = errors.New("waiting for Spoolman connection")
-
-type printReading struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Active  bool   `json:"active"`
-	Started int64  `json:"started,omitempty"`
-}
-
-type openUsage struct {
-	Name string  `json:"name"`
-	MM   float64 `json:"mm"`
-	Job  string  `json:"job,omitempty"`
-}
-
-type assignment struct {
-	SchemaVersion   int                  `json:"schema_version,omitempty"`
-	ConnectionID    string               `json:"connection_id,omitempty"`
-	SpoolID         int                  `json:"spool_id"`
-	Baseline        *reading             `json:"baseline,omitempty"`
-	Pending         float64              `json:"pending_mm,omitempty"`
-	PendingSpool    int                  `json:"pending_spool_id,omitempty"`
-	PendingReason   string               `json:"pending_reason,omitempty"`
-	PendingPrint    openUsage            `json:"pending_print,omitzero"`
-	Attempt         *debitAttempt        `json:"attempt,omitempty"`
-	DialFailures    int                  `json:"dial_failures,omitempty"`
-	NextAttempt     time.Time            `json:"next_attempt,omitzero"`
-	UsageDays       map[string]usageDay  `json:"usage_days,omitempty"`
-	StatsGeneration int64                `json:"stats_generation,omitempty"`
-	History         []bookedUsage        `json:"history,omitempty"`
-	Unassigned      float64              `json:"unassigned_mm,omitempty"`
-	Prints          map[string]openUsage `json:"prints,omitempty"`
-	LastPrint       int64                `json:"last_print,omitempty"`
-	Assigned        int64                `json:"assigned_unix_nano,omitempty"`
-	Version         uint64               `json:"version"`
-	Revision        uint64               `json:"assignment_version"`
-}
 
 func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
 	r := readingFor(tool)
@@ -86,19 +48,7 @@ func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
 }
 
 func switchAssignment(a assignment, nextSpool int, current *reading, assignedAt int64) assignment {
-	if current != nil {
-		oldSpool := a.SpoolID
-		if previous := a.Baseline; previous != nil && previous.Epoch == current.Epoch && previous.Tag == current.Tag {
-			current.MM = max(current.MM, previous.MM)
-		}
-		a, _ = advance(a, current)
-		if a.Pending > 0 {
-			a.PendingSpool = oldSpool
-		}
-	}
-	a.SpoolID, a.Baseline, a.Assigned = nextSpool, current, assignedAt
-	a.Revision++
-	return a
+	return positionstate.SwitchAssignment(a, nextSpool, current, assignedAt, time.Now)
 }
 
 func activeJobState(state string) bool {
@@ -189,81 +139,7 @@ func (m *module) samplePositions(ctx context.Context, s *spoolman, devices []dev
 }
 
 func advance(a assignment, r *reading) (assignment, bool) {
-	if a.Pending > 0 {
-		return a, false
-	}
-	previous := a.Baseline
-	var printKey string
-	if r.Job != nil {
-		if previous != nil && previous.Job != nil && previous.Job.Active && previous.Job.Started > 0 &&
-			previous.Job.ID == r.Job.ID {
-			r.Job.Started = previous.Job.Started
-			printKey = strconv.FormatInt(r.Job.Started, 10)
-		} else if r.Job.Active {
-			if r.Job.Started == 0 {
-				r.Job.Started = time.Now().UnixNano()
-			}
-			a.LastPrint = max(r.Job.Started, a.LastPrint+1)
-			r.Job.Started = a.LastPrint
-		}
-	}
-	if previous == nil || previous.Epoch != r.Epoch || previous.Tag != r.Tag {
-		// A different identified spool needs an explicit assignment.
-		if previous != nil && previous.Tag != r.Tag {
-			if previous.Epoch == r.Epoch {
-				a.Unassigned += max(0, r.MM-previous.MM)
-			}
-			if a.SpoolID > 0 {
-				a.Revision++
-			}
-			a.SpoolID = 0
-		}
-		a.Baseline = r
-		return a, true
-	}
-	if r.MM <= previous.MM {
-		if !samePrint(previous.Job, r.Job) {
-			// Record a job boundary without moving the extrusion baseline backwards.
-			r.MM = previous.MM
-			a.Baseline = r
-			return a, true
-		}
-		return a, false
-	}
-	a.Baseline = r
-	if a.SpoolID == 0 {
-		if printKey == "" || printKey == "0" {
-			a.Unassigned += r.MM - previous.MM
-		} else {
-			if a.Prints == nil {
-				a.Prints = make(map[string]openUsage)
-			}
-			entry := a.Prints[printKey]
-			entry.Name = r.Job.Name
-			if entry.Name == "" {
-				entry.Name = previous.Job.Name
-			}
-			entry.MM += r.MM - previous.MM
-			entry.Job = r.Job.ID + "/" + printKey
-			a.Prints[printKey] = entry
-		}
-		return a, true
-	}
-	a.Pending = r.MM - previous.MM
-	if printKey != "" {
-		a.PendingPrint = openUsage{Job: r.Job.ID + "/" + printKey, Name: r.Job.Name}
-		if a.PendingPrint.Name == "" {
-			a.PendingPrint.Name = previous.Job.Name
-		}
-	}
-	return a, true
-}
-
-func samePrint(a, b *printReading) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.ID == b.ID && a.Active == b.Active && a.Name == b.Name
+	return positionstate.Advance(a, r, time.Now)
 }
 
 func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r *reading, started int64) error {
@@ -276,14 +152,31 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 	if m.spool.Load() != s {
 		return nil
 	}
-	a, err := s.load(key)
+	a, exists, err := s.loadPartsExisting(ctx, key, false, false)
 	if err != nil || a.Assigned > started {
 		return err
 	}
+	if !exists && r == nil {
+		return nil
+	}
+	needsIdentity := exists && a.DeviceID == "" && s.database != nil
+	a.ScopeID, a.DeviceID, a.ToolID = endpointID(s.seed()), device, tool
 	if a.Pending > 0 {
+		if needsIdentity {
+			if err := s.saveContext(ctx, key, a, true); err != nil {
+				return err
+			}
+		}
 		return s.recoverBooking(ctx, key, a, device, tool)
 	}
+	pruned := pruneOpenUsage(&a, time.Now(), s.historyRetention)
+	if pruned {
+		a.Version++
+	}
 	if r == nil {
+		if pruned || needsIdentity {
+			return s.saveContext(ctx, key, a, true)
+		}
 		return nil
 	}
 	if r.Job != nil && r.Job.Active {
@@ -291,11 +184,14 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 	}
 	next, changed := advance(a, r)
 	if !changed {
+		if pruned || needsIdentity {
+			return s.saveContext(ctx, key, a, true)
+		}
 		return nil
 	}
 	// Persist intent and the new baseline before sending a non-idempotent debit.
 	next.Version++
-	err = s.save(key, next)
+	err = s.saveContext(ctx, key, next, true)
 	if err != nil {
 		return err
 	}
@@ -310,25 +206,25 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 		return nil
 	}
 	if err := s.finishBooking(ctx, key, next); err != nil {
-		return fmt.Errorf("booking pending spool=%d usage=%q: %w", next.debitSpool(), s.usageLabel(next.debitSpool(), next.Pending), err)
+		return fmt.Errorf("booking pending spool=%d usage=%q: %w", next.DebitSpool(), s.usageLabel(next.DebitSpool(), next.Pending), err)
 	}
 	if !s.quietBookings {
 		log.Printf("Spoolman event=automatic_booking device=%q tool=%q spool=%d usage=%q", device, tool,
-			next.debitSpool(), s.usageLabel(next.debitSpool(), next.Pending))
+			next.DebitSpool(), s.usageLabel(next.DebitSpool(), next.Pending))
 	}
 	return nil
 }
 
 // The caller holds the write lock and has already persisted the debit intent.
 func (s *spoolman) finishBooking(ctx context.Context, key string, a assignment) error {
-	target := a.debitSpool()
+	target := a.DebitSpool()
 	if s.checkBookingHints {
 		roll, err := s.debitRoll(ctx, target)
 		if err != nil {
 			logFailure("booking_reference_unavailable", err, "assignment=%q spool=%d", key, target)
 		}
 		a.Attempt = &debitAttempt{At: time.Now(), LastUsed: roll.LastUsed}
-		if err := s.save(key, a); err != nil {
+		if err := s.saveContext(context.WithoutCancel(ctx), key, a, true); err != nil {
 			return err
 		}
 	}
@@ -336,7 +232,7 @@ func (s *spoolman) finishBooking(ctx context.Context, key string, a assignment) 
 }
 
 func (s *spoolman) sendBooking(ctx context.Context, key string, a assignment) error {
-	target := a.debitSpool()
+	target := a.DebitSpool()
 	unlock := s.lockSpool(target)
 	defer unlock()
 	if err := s.use(ctx, target, a.Pending); err != nil {
@@ -356,7 +252,7 @@ func (s *spoolman) sendBooking(ctx context.Context, key string, a assignment) er
 		}
 		logFailure("booking_send_failed", err, "assignment=%q spool=%d usage=%q job=%q outcome=%s next_attempt=%q",
 			key, target, s.usageLabel(target, a.Pending), a.PendingPrint.Job, a.PendingReason, nextAttempt)
-		if saveErr := s.save(key, a); saveErr != nil {
+		if saveErr := s.saveContext(context.WithoutCancel(ctx), key, a, true); saveErr != nil {
 			return errors.Join(err, fmt.Errorf("save booking reason: %w", saveErr))
 		}
 		if a.PendingReason == "offline" {
@@ -369,12 +265,13 @@ func (s *spoolman) sendBooking(ctx context.Context, key string, a assignment) er
 			logFailure("booking_profile_unavailable", err, "spool=%d", target)
 		}
 	}
-	resolved := s.completeBooking(a, "confirmed")
-	if err := s.save(key, resolved); err != nil {
+	// The debit has been sent. Preserve its outcome even if the request was canceled.
+	ctx = context.WithoutCancel(ctx)
+	if err := s.completeAndSaveBooking(ctx, key, a, "confirmed"); err != nil {
 		logFailure("booking_confirmed_save_failed", err, "assignment=%q spool=%d usage=%q job=%q",
 			key, target, s.usageLabel(target, a.Pending), a.PendingPrint.Job)
 		a.PendingReason = "local_save"
-		if saveErr := s.save(key, a); saveErr != nil {
+		if saveErr := s.saveContext(context.WithoutCancel(ctx), key, a, true); saveErr != nil {
 			return errors.Join(err, fmt.Errorf("save booking reason: %w", saveErr))
 		}
 		return err

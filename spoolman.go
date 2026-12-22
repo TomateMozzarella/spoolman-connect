@@ -12,9 +12,11 @@ import (
 	"sync/atomic"
 
 	"github.com/tomatemozzarella/spoolman-connect/internal/spoolmanapi"
+	"github.com/tomatemozzarella/spoolman-connect/internal/storage"
 )
 
 type spoolman struct {
+	database          *storage.Store
 	base              string
 	keySeed           string
 	connectionID      string
@@ -32,6 +34,7 @@ type spoolman struct {
 	quietUnassigned   bool
 	profiles          sync.Map
 	inventoryOK       atomic.Bool
+	retirementSweep   atomic.Int64
 }
 
 type spool = spoolmanapi.Spool

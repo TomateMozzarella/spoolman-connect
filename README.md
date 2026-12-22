@@ -8,7 +8,7 @@ See which spools are assigned to your printer tools, MMU slots, and INDX positio
 
 Find favorite spools, open spool details and adjust the remaining weight.
 
-![Spoolman Connect demo showing inventory filters, spool details, and per-printer statistics](docs/assets/demo-overview-0.5.gif)
+![Spoolman Connect demo showing inventory filters, spool details, and per-printer statistics](docs/assets/demo-overview-0.6.gif)
 
 ## Features
 
@@ -27,36 +27,36 @@ Find favorite spools, open spool details and adjust the remaining weight.
 
 ## Screenshots
 
-![Inventory table with favorites and color-coded fill levels](docs/assets/inventory-0.5.jpg)
+![Inventory table with favorites and color-coded fill levels](docs/assets/inventory-0.6.jpg)
 
-[Inventory filter menu](docs/assets/inventory-filter-0.5.jpg) · [Mobile inventory cards](docs/assets/mobile-inventory-0.5.jpg) · [Mobile filters](docs/assets/mobile-filters-0.5.jpg)
+[Inventory filter menu](docs/assets/inventory-filter-0.6.jpg) · [Mobile inventory cards](docs/assets/mobile-inventory-0.6.jpg) · [Mobile filters](docs/assets/mobile-filters-0.6.jpg)
 
 <details>
 <summary>See the other screens</summary>
 
 ### Booking history, statistics and settings
 
-![Search bookings by print name](docs/assets/booking-history-0.5.jpg)
-![Filament usage statistics](docs/assets/statistics-0.5.jpg)
-![Settings dialog with topic tabs](docs/assets/settings-0.5.jpg)
+![Search bookings by print name](docs/assets/booking-history-0.6.jpg)
+![Filament usage statistics](docs/assets/statistics-0.6.jpg)
+![Settings dialog with topic tabs](docs/assets/settings-0.6.jpg)
 
-[Help dialog](docs/assets/help-0.5.jpg)
-![Backup import preview and schedule](docs/assets/data-backup-0.5.jpg)
-![Review an unresolved deduction](docs/assets/booking-review-0.5.jpg)
-![Live extension log and export](docs/assets/live-log-0.5.jpg)
+[Help dialog](docs/assets/help-0.6.jpg) · [Weekly filament total card](docs/assets/weekly-total-0.6.jpg)
+![Backup import preview and schedule](docs/assets/data-backup-0.6.jpg)
+![Review an unresolved deduction](docs/assets/booking-review-0.6.jpg)
+![Live extension log and export](docs/assets/live-log-0.6.jpg)
 
 ### Printer cards and filament check
 
-![Color-coded printer cards](docs/assets/printer-cards-0.5.jpg)
-![Filament check in the Storage print dialog](docs/assets/filament-check-0.5.jpg)
+![Color-coded printer cards](docs/assets/printer-cards-0.6.jpg)
+![Filament check in the Storage print dialog](docs/assets/filament-check-0.6.jpg)
 
-[Print with Spoolman confirmation](docs/assets/print-with-spoolman-0.5.jpg)
+[Print with Spoolman confirmation](docs/assets/print-with-spoolman-0.6.jpg)
 
 ### Inventory editing, roll changes, and usage reconciliation
 
-![Review spool and filament details](docs/assets/edit-spool-0.5.jpg)
-![Choose a replacement roll before printing](docs/assets/roll-change-0.5.jpg)
-![Book measured usage by print](docs/assets/unbooked-usage-0.5.jpg)
+![Review spool and filament details](docs/assets/edit-spool-0.6.jpg)
+![Choose a replacement roll before printing](docs/assets/roll-change-0.6.jpg)
+![Book measured usage by print](docs/assets/unbooked-usage-0.6.jpg)
 
 </details>
 
@@ -65,28 +65,28 @@ Find favorite spools, open spool details and adjust the remaining weight.
 <details>
 <summary>Change a roll during a paused print</summary>
 
-![Compare the two print flows and choose a replacement roll](docs/assets/roll-change-0.5.gif)
+![Compare the two print flows and choose a replacement roll](docs/assets/roll-change-0.6.gif)
 
 </details>
 
 <details>
 <summary>Book usage for an unassigned print</summary>
 
-![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.5.gif)
+![Open unbooked usage and select a spool for a print](docs/assets/unbooked-usage-0.6.gif)
 
 </details>
 
 <details>
 <summary>Back up and restore your extension data</summary>
 
-![Export, preview and restore extension data](docs/assets/backup-and-restore-0.5.gif)
+![Export, preview and restore extension data](docs/assets/backup-and-restore-0.6.gif)
 
 </details>
 
 <details>
 <summary>Edit a spool in the inventory</summary>
 
-![Open a spool and edit inventory details](docs/assets/inventory-edit-0.5.gif)
+![Open a spool and edit inventory details](docs/assets/inventory-edit-0.6.gif)
 
 </details>
 
@@ -107,9 +107,9 @@ Open **Spoolman Connect → Settings → Log** and expand **View and export log*
 
 Set **Usage unit** to `g` (default) or `mm` for the interface and new consumption log entries. Grams use the spool's filament diameter and density. Usage without enough information for conversion remains in millimetres. You can turn off successful bookings and unassigned usage messages separately. Booking errors and decisions that need review remain visible.
 
-The **Booking history** tab groups deductions by print and supports search by print or file name, status filters and sorting by date or consumption. Under the gear menu, **Display and spool picker → Page settings** lets you choose 10, 25, 50, 100 or all rows separately for the inventory and history. Both default to 50. Each choice is saved immediately in the current browser. It starts collecting confirmed, inferred and manually reviewed deductions after the update. Existing open deductions and usage awaiting a spool are also shown. Keep completed entries for `30`, `90` (default), `180` days or `unlimited` in the extension settings. Open items remain available until resolved. If you have checked that a debit is missing, you can book it from its review dialog.
+The **Booking history** tab groups deductions by print and supports search by print or file name, status filters and sorting by date or consumption. Under the gear menu, **Display and spool picker → Page settings** lets you choose 10, 25, 50, 100 or all rows separately for the inventory and history. Both default to 50. Each choice is saved immediately for the signed-in user. It starts collecting confirmed, inferred and manually reviewed deductions after the update. Existing open deductions and usage awaiting a spool are also shown. Keep completed entries for `30`, `90` (default), `180` days or `unlimited` in the extension settings. Open items remain available until resolved. If you have checked that a debit is missing, you can book it from its review dialog.
 
-The **Statistics** tab shows daily averages and totals for the last 7, 30 and 365 days, plus usage by color and material. Statistics start with this update and count confirmed or manually reviewed deductions; estimated confirmation from a timestamp stays in the booking history. Choose **Add a card** on a Prusa Connect dashboard to place **Filament usage** for a seven-day summary or **Filament trend** for a daily chart and most-used material over the last 30 days.
+The **Statistics** tab shows daily averages and totals for the last 7, 30 and 365 days, plus usage by color and material. Statistics start with this update and count confirmed or manually reviewed deductions; estimated confirmation from a timestamp stays in the booking history. Choose **Add a card** on a Prusa Connect dashboard to place **Weekly filament total** in as little as two grid columns, **Filament usage** for a seven-day summary, or **Filament trend** for a daily chart and most-used material over the last 30 days.
 
 Set the Spoolman URL under **Settings → Extensions → Spoolman Connect**. The **Settings** dialog opened with the gear in the Spoolman Connect header groups bookings, statistics, print preparation and logs. The booking history defaults to 90 days and statistics to 365 days. You can hide statistics while continuing collection, or hide them and stop collecting new data. The reset clears the visible statistics for the configured connection, without changing spool inventory, assignments or booking history.
 
@@ -119,17 +119,26 @@ When opening the connection to Spoolman fails, the extension keeps the unsent de
 
 **Check Spoolman for clues about unconfirmed deductions** is off by default. When enabled, a newer last-used timestamp appears in the review dialog. It can come from another integration, so the debit stays open until you reconcile it.
 
+## Upgrade from 0.4.1 or 0.5.x
+
+Approve the extension's request for a database when updating in Connect Local.
+The default is SQLite in the extension's data directory. An operator can select
+a PostgreSQL database through Connect Local instead. Spoolman Connect imports
+the active legacy settings, assignments, booking history, open deductions and
+statistics on first start. The original files remain as an upgrade snapshot.
+Export a fresh backup before reverting after v0.6.0 has recorded new usage.
+
 ## Move data to another Connect Local instance
 
 Open the gear menu and go to **Data backups**. Export a JSON file from the source, set the Spoolman URL on the destination and connect the same printers. An export includes records for printers visible to the signed-in user. To restore, that user needs permission to operate every printer in the backup, and each printer must report the original tool or slot. Keep the same spool IDs in Spoolman. The restore preview lists the saved and destination record counts and pending deductions. Confirm to replace the backed-up positions and portable extension settings. Other positions keep their existing data. Older backups containing records that cannot be matched to an available printer are rejected. A restored unresolved deduction requires manual review, and extrusion counters establish a fresh baseline.
 
-Backups include spool assignments, booking history, statistics and extension preferences. Keep separate backups of the Spoolman inventory and the Connect Local host configuration. Backups can contain print names and printer identifiers. The destination keeps its own Spoolman URL and automatic backup schedule. Automatic and browser backups support up to 64 MiB of JSON. Larger browser transfers are split into chunks without dropping history. The module recommends a 512 MiB process memory budget for working with large backups. If the archive exceeds the 64 MiB limit, the backup fails without changing existing data. Two previous completed restores are retained alongside the active one.
+Backups include spool assignments, booking history, statistics and extension preferences. Keep separate backups of the Spoolman inventory and the Connect Local host configuration. Backups can contain print names and printer identifiers. The destination keeps its own Spoolman URL and automatic backup schedule. Automatic and browser backups support up to 64 MiB of JSON. Larger browser transfers are split into chunks without dropping history. The module recommends a 384 MiB process memory budget for working with large backups. Long-running storage and booking operations use indexed SQL queries. Older unassigned prints are folded into bookable unassigned usage at the configured retention period. Confirmed retired printers release settled assignments and retain their booking history and statistics until the configured retention expires. If the archive exceeds the 64 MiB limit, the backup fails without changing existing data.
 
 When the same Spoolman inventory moves to a new address, change the URL in the host settings. Spoolman Connect compares the spool IDs and registration times it recorded at the previous address. If the inventory matches and the assignments can be verified, it keeps the existing assignments, history and statistics, including positions for printers that are offline. Outstanding deductions from the previous address remain available for review. The previous address can be offline during the change.
 
 The extension needs to have read the original inventory at least once with this version before the URL changes. A deleted unused spool does not prevent migration if some inventory still matches and the extension can verify every active assignment and pending deduction. An inventory that cannot be identified opens with separate assignments and leaves the previous data available under its original address. Export and restore remain available for moves involving a different inventory, missing assigned spools or a server that omits spool registration times.
 
-When changing the address of the same Spoolman instance, export the extension data before changing the address, then preview and restore the backup after changing it. Check the mapped printers, tools and spool IDs before confirming the restore. Connect Local keeps the active restored data and the two most recent previous completed restores. Older completed restore folders are cleaned up on startup.
+For a manual address migration, export the extension data before changing the address, then preview and restore it after the change. Check the mapped printers, tools and spool IDs before confirming. The restore changes only the included positions and portable settings. Older JSON restore folders are cleaned up on startup, keeping the active legacy restore and two previous ones.
 
 Automatic backups are optional and default to every 24 hours with seven copies once enabled. Connect Local stores them in `spoolman-connect-backups` inside the extension's assigned data directory. After upgrading from a version that accepted a custom destination, new backups use the extension directory. Earlier backups can still be imported from their original location.
 
@@ -146,7 +155,7 @@ Manual releases installed as `github.com/local/spoolman-connect` and the Marketp
 <details>
 <summary>Installation</summary>
 
-Tested with Prusa Connect Local <code>0.1.0-beta.2</code>. Use a Spoolman URL reachable **from the Prusa Connect server**. In Docker, use the Spoolman service name on a shared network or a reachable LAN address.
+Tested with Prusa Connect Local <code>0.1.0-beta.4</code>. Personal preferences use the host's per-person record store when configured; without a shared record backend they are scoped to the signed-in person in the module database. Use a Spoolman URL reachable **from the Prusa Connect server**. In Docker, use the Spoolman service name on a shared network or a reachable LAN address.
 
 **Marketplace.** Open [Spoolman Connect in the Prusa Marketplace](https://plugin-marketplace.prusa3d.com/connect/extensions/com.github.aux.tomatemozzarella.spoolman-connect), choose **Install**, and review the requested permissions in Connect Local.
 

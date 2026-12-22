@@ -1,40 +1,37 @@
+import { createPersonalSettings } from './personal-settings.js';
 import { defaultPickerLayout } from './filament.js';
 import { collectReadPages, mergePosition, mergeUsage } from './read-pages.js';
 
 const backupChunkSize = 512 * 1024;
 
 export function createInventory(host) {
+  const personal=createPersonalSettings(host);
   let snapshot = { rows: [], spools: [], loading: true, connection: '', positionsError: false, upstream: false, usageUnit: 'g', statisticsMode: '' };
-  const favoriteKey = 'spoolman-connect:favorites:' + host.namespace;
+  const favoriteKey = 'favorites';
   function readFavorites() {
     try {
-      const ids = JSON.parse(localStorage.getItem(favoriteKey) || '[]');
+      const ids = JSON.parse(personal.get(favoriteKey) || '[]');
       return Array.isArray(ids) ? ids.filter((id) => Number.isSafeInteger(id) && id > 0) : [];
     } catch { return []; }
   }
-  snapshot.favorites = readFavorites();
-  const pickerLayoutKey = 'spoolman-connect:picker-layout:' + host.namespace;
+  const pickerLayoutKey = 'picker-layout';
   function readPickerLayout() {
     try {
-      const value = JSON.parse(localStorage.getItem(pickerLayoutKey) || '{}');
+      const value = JSON.parse(personal.get(pickerLayoutKey) || '{}');
       return {favorites:value.favorites !== false, recent:value.recent !== false,
         first:value.first === 'recent' ? 'recent' : 'favorites'};
     } catch { return defaultPickerLayout; }
   }
-  snapshot.pickerLayout = readPickerLayout();
 
   function setPickerLayout(change) {
-    const pickerLayout = {...snapshot.pickerLayout, ...change};
-    try { localStorage.setItem(pickerLayoutKey, JSON.stringify(pickerLayout)); } catch {}
-    publish({pickerLayout});
+    const pickerLayout = {...readPickerLayout(), ...change};
+    try { personal.set(pickerLayoutKey, JSON.stringify(pickerLayout)); } catch {}
   }
 
   function toggleFavorite(id) {
-    const favorites = snapshot.favorites.includes(id)
-      ? snapshot.favorites.filter((favorite) => favorite !== id)
-      : [...snapshot.favorites, id];
-    try { localStorage.setItem(favoriteKey, JSON.stringify(favorites)); } catch {}
-    publish({favorites});
+    const current=readFavorites();
+    const favorites=current.includes(id) ? current.filter((favorite)=>favorite!==id) : [...current,id];
+    try { personal.set(favoriteKey, JSON.stringify(favorites)); } catch {}
   }
 
   let pending;
@@ -49,8 +46,20 @@ export function createInventory(host) {
     for (const listen of listeners) listen(snapshot);
   }
 
-  function call(resource, body, spoolId) {
-    const fetchPage = (offset) => request(resource, body, spoolId, offset);
+  async function call(resource, body, spoolId) {
+    try {return await callOnce(resource,body,spoolId);}
+    catch(error) {
+      if (!body && error.code==='spoolman-connect/READ_PAGE_CHANGED') return callOnce(resource,body,spoolId);
+      throw error;
+    }
+  }
+
+  function callOnce(resource, body, spoolId) {
+    const fetchPage = (offset,prefix) => request(resource,body,spoolId,offset,prefix);
+    if (!body && resource === 'spools') {
+      const rolls = new Map();
+      return collectReadPages(fetchPage, (item) => rolls.set(item.id,item), () => [...rolls.values()]);
+    }
     if (!body && resource === 'positions') {
       const rows = new Map();
       const seenHistory = new Map();
@@ -65,7 +74,7 @@ export function createInventory(host) {
     return fetchPage();
   }
 
-  function request(resource, body, spoolId, offset) {
+  function request(resource,body,spoolId,offset,prefix) {
     const positionOperation = {
       'positions/assignment': ['set-spoolman-assignment', 'PUT'],
       'positions/bookings': ['book-spoolman-usage', 'POST'],
@@ -85,7 +94,7 @@ export function createInventory(host) {
       anonymous: false,
     };
     if (body) operation.body = 'application/json';
-    return host.client.transport.call(operation, body ? { body } : {query:{offset}}, host.signal);
+    return host.client.transport.call(operation, body ? { body } : {query:{offset,prefix}}, host.signal);
   }
 
   async function read(resource, retry) {
@@ -250,13 +259,13 @@ export function createInventory(host) {
     return versionPending;
   }
 
-  async function backup(action, body) {
+  async function backup(action, body, query) {
     const operation = {id: `${action}-spoolman-backup`,
-      method: body ? 'POST' : 'GET',
-      path: `/api/v1/modules/${host.namespace}/data-backup${body ? '/' + action : ''}`,
+      method: action.startsWith('uploads/') ? 'PUT' : body ? 'POST' : 'GET',
+      path: `/api/v1/modules/${host.namespace}/data-backup${action === 'export' ? '' : '/' + action}`,
       response:'json', anonymous:false};
     if (body) operation.body = 'application/json';
-    const result = await host.client.transport.call(operation, body ? {body} : {}, host.signal);
+    const result = await host.client.transport.call(operation, body ? {body} : {query}, host.signal);
     if (action === 'restore') {
       await Promise.all([pending, statisticsPending]);
       await refreshDashboard();
@@ -269,7 +278,7 @@ export function createInventory(host) {
     if (data) return new Blob([Uint8Array.fromBase64(data)]);
     const parts = [];
     for (let offset = 0; offset < size;) {
-      const part = await backup('transfer', {transfer, offset});
+      const part = await backup('downloads/' + encodeURIComponent(transfer),undefined,{offset});
       const bytes = Uint8Array.fromBase64(part.data);
       if (bytes.length !== Math.min(size - offset, backupChunkSize)) throw new Error('Incomplete backup transfer');
       parts.push(bytes);
@@ -281,10 +290,10 @@ export function createInventory(host) {
 
   async function uploadBackup(bytes) {
     if (bytes.length <= backupChunkSize) return {data:bytes.toBase64()};
-    const {transfer} = await backup('transfer', {size:bytes.length});
+    const {transfer} = await backup('uploads', {size:bytes.length});
     for (let offset = 0; offset < bytes.length; offset += backupChunkSize) {
       const part = bytes.subarray(offset, offset + backupChunkSize);
-      const {received} = await backup('transfer', {transfer, offset, data:part.toBase64()});
+      const {received} = await backup('uploads/' + encodeURIComponent(transfer), {offset, data:part.toBase64()});
       if (received !== offset + part.length) throw new Error('Incomplete backup upload');
     }
     return {upload:transfer};
@@ -303,12 +312,8 @@ export function createInventory(host) {
   // Local writes notify other browser tabs. The host stream also catches printer
   // state changes and gaps after reconnect; periodic reads cover external edits.
   const channel = typeof BroadcastChannel === 'function' && typeof window !== 'undefined'
-    ? new BroadcastChannel(favoriteKey + ':changes') : null;
+    ? new BroadcastChannel(host.namespace + ':inventory-changes') : null;
   channel?.addEventListener('message', refreshSoon);
-  globalThis.window?.addEventListener('storage', (event) => {
-    if (event.key === favoriteKey) publish({favorites: readFavorites()});
-    if (event.key === pickerLayoutKey) publish({pickerLayout:readPickerLayout()});
-  }, {signal:host.signal});
   if (typeof host.client.events === 'function') void (async () => {
     try {
       const types = ['com.prusa.connect.device.presence.changed',
@@ -326,7 +331,7 @@ export function createInventory(host) {
   const timer = setInterval(refresh, 30000);
   host.signal.addEventListener('abort', () => { clearInterval(timer); clearTimeout(eventTimer); channel?.close(); }, {once:true});
   return {
-    toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
+    personal,readFavorites,readPickerLayout,toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);

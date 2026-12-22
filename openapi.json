@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.5.1",
+    "version": "0.6.0",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
@@ -23,9 +23,38 @@
         }
       }
     },
+    "/data-backup/uploads": {
+      "post": {
+        "operationId":"begin-spoolman-backup-upload",
+        "summary":"Start a backup upload",
+        "description":"Requires configure_resource on the sink kind. Transfers are scoped to the signed-in user and expire after 15 minutes.",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["size"],"properties":{"size":{"type":"integer","minimum":1}}}}}},
+        "responses":{"200":{"description":"Upload identifier.","content":{"application/json":{"schema":{"type":"object","properties":{"transfer":{"type":"string"}}}}}},"400":{"$ref":"#/components/responses/Problem"},"403":{"$ref":"#/components/responses/Problem"},"409":{"$ref":"#/components/responses/Problem"},"503":{"$ref":"#/components/responses/Problem"}}
+      }
+    },
+    "/data-backup/uploads/{transfer}": {
+      "put": {
+        "operationId":"append-spoolman-backup-upload",
+        "summary":"Append a chunk to an authorized upload",
+        "description":"Requires configure_resource on the sink kind. Transfers are scoped to the signed-in user and expire after 15 minutes.",
+        "parameters":[{"name":"transfer","in":"path","required":true,"schema":{"type":"string"}}],
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["offset","data"],"properties":{"offset":{"type":"integer","minimum":0},"data":{"type":"string","contentEncoding":"base64"}}}}}},
+        "responses":{"200":{"description":"Bytes received.","content":{"application/json":{"schema":{"type":"object","properties":{"received":{"type":"integer"}}}}}},"400":{"$ref":"#/components/responses/Problem"},"403":{"$ref":"#/components/responses/Problem"},"409":{"$ref":"#/components/responses/Problem"}}
+      }
+    },
+    "/data-backup/downloads/{transfer}": {
+      "get": {
+        "operationId":"read-spoolman-backup-download",
+        "summary":"Read a chunk of an authorized backup download",
+        "description":"Requires configure_resource on the sink kind. Transfers are scoped to the signed-in user and expire after 15 minutes.",
+        "parameters":[{"name":"transfer","in":"path","required":true,"schema":{"type":"string"}},{"name":"offset","in":"query","required":true,"schema":{"type":"integer","minimum":0}}],
+        "responses":{"200":{"description":"Base64-encoded download chunk.","content":{"application/json":{"schema":{"type":"object","properties":{"data":{"type":"string","contentEncoding":"base64"}}}}}},"400":{"$ref":"#/components/responses/Problem"},"403":{"$ref":"#/components/responses/Problem"},"409":{"$ref":"#/components/responses/Problem"}}
+      }
+    },
     "/data-backup/transfer": {
       "post": {
         "operationId": "transfer-spoolman-backup",
+        "deprecated": true,
         "summary": "Transfer a large backup in chunks",
         "description": "Requires configure_resource on the sink kind. Send size to start an upload. Append base64 data with the returned transfer ID and next offset. Read a download with its transfer ID and byte offset. Each part is at most 512 KiB before base64 encoding. Transfers expire after 15 minutes and are scoped to the signed-in user.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {
@@ -56,7 +85,8 @@
           "400": {"$ref": "#/components/responses/Problem"},
           "403": {"$ref": "#/components/responses/Problem"},
           "409": {"$ref": "#/components/responses/Problem"},
-          "413": {"$ref": "#/components/responses/Problem"}
+          "413": {"$ref": "#/components/responses/Problem"},
+          "503": {"$ref": "#/components/responses/Problem"}
         }
       }
     },
@@ -73,8 +103,24 @@
           "400": {"$ref": "#/components/responses/Problem"},
           "403": {"$ref": "#/components/responses/Problem"},
           "409": {"$ref": "#/components/responses/Problem"},
-          "413": {"$ref": "#/components/responses/Problem"}
+          "413": {"$ref": "#/components/responses/Problem"},
+          "503": {"$ref": "#/components/responses/Problem"}
         }
+      }
+    },
+    "/personal-settings": {
+      "get": {
+        "operationId":"get-spoolman-personal-settings",
+        "summary":"Read personal dashboard preferences",
+        "description":"Requires a signed-in viewer. Reads only the caller's preferences in deployments without a shared record backend.",
+        "responses":{"200":{"description":"Personal preferences.","content":{"application/json":{"schema":{"type":"object","additionalProperties":{"type":"string"}}}}},"403":{"$ref":"#/components/responses/Problem"},"503":{"$ref":"#/components/responses/Problem"}}
+      },
+      "put": {
+        "operationId":"save-spoolman-personal-setting",
+        "summary":"Update one personal dashboard preference",
+        "description":"Requires a signed-in viewer. The record is scoped to the caller.",
+        "requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["key","value"],"properties":{"key":{"type":"string"},"value":{"type":"string"}}}}}},
+        "responses":{"200":{"$ref":"#/components/responses/Saved"},"400":{"$ref":"#/components/responses/Problem"},"403":{"$ref":"#/components/responses/Problem"},"503":{"$ref":"#/components/responses/Problem"}}
       }
     },
     "/preferences": {
@@ -96,13 +142,13 @@
       "get": {
         "operationId": "spoolman-usage-statistics",
         "summary": "Read daily filament consumption for visible printer tools",
-        "description": "Aggregates recent bookings for printers the caller may see. Large responses return items and a next_offset when more data is available. Pass that offset unchanged to get the next page. Merge category maps by UTC date and keep the total once per date.",
-        "parameters": [{"$ref": "#/components/parameters/ReadOffset"}],
+        "description": "Aggregates recent bookings for printers the caller may see. Large responses return items and a next_offset when more data is available. Pass that offset and prefix unchanged to get the next page; a changed prefix returns 409 and the client restarts the read. Merge category maps by UTC date and keep the total once per date.",
+        "parameters": [{"$ref": "#/components/parameters/ReadOffset"},{"$ref": "#/components/parameters/ReadPrefix"}],
         "responses": {"200": {"description": "Consumption totals keyed by UTC date.", "content": {"application/json": {"schema": {"oneOf": [
               {"$ref": "#/components/schemas/UsageDays"},
-              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UsagePageItem"}}, "next_offset": {"type": "integer", "minimum": 1}}}
+              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UsagePageItem"}}, "next_offset": {"type": "integer", "minimum": 1}, "prefix":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
             ]}}}}, "400": {"$ref": "#/components/responses/Problem"},
-          "403": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+          "403": {"$ref": "#/components/responses/Problem"}, "409":{"$ref":"#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       },
       "delete": {
         "operationId": "reset-spoolman-usage-statistics",
@@ -115,8 +161,8 @@
       "get": {
         "operationId": "spoolman-printer-usage-statistics",
         "summary": "Read daily filament consumption split by printer",
-        "description": "Returns a combined total and one series per printer the signed-in caller may see. Large responses return items and a next_offset when more data is available. Pass that offset unchanged to get the next page. Merge category maps by printer ID and UTC date. An omitted ID identifies fleet totals. An omitted date identifies a printer with no usage.",
-        "parameters": [{"$ref": "#/components/parameters/ReadOffset"}],
+        "description": "Returns a combined total and one series per printer the signed-in caller may see. Large responses return items and a next_offset when more data is available. Pass that offset and prefix unchanged to get the next page; a changed prefix returns 409 and the client restarts the read. Merge category maps by printer ID and UTC date. An omitted ID identifies fleet totals. An omitted date identifies a printer with no usage.",
+        "parameters": [{"$ref": "#/components/parameters/ReadOffset"},{"$ref": "#/components/parameters/ReadPrefix"}],
         "responses": {
           "200": {"description": "Daily combined and per-printer totals.", "content": {"application/json": {"schema": {"oneOf": [
               {
@@ -129,10 +175,10 @@
                 }}}
               }
             },
-              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UsagePageItem"}}, "next_offset": {"type": "integer", "minimum": 1}}}
+              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/UsagePageItem"}}, "next_offset": {"type": "integer", "minimum": 1}, "prefix":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
             ]}}}},
           "400": {"$ref": "#/components/responses/Problem"},
-          "403": {"$ref": "#/components/responses/Problem"},
+          "403": {"$ref": "#/components/responses/Problem"}, "409":{"$ref":"#/components/responses/Problem"},
           "503": {"$ref": "#/components/responses/Problem"}
         }
       }
@@ -175,8 +221,9 @@
       "get": {
         "operationId": "list-spoolman-spools",
         "summary": "List active reels",
-        "description": "Requires a signed-in viewer. Returns the active inventory from the configured Spoolman instance.",
-        "responses": {"200": {"$ref": "#/components/responses/Rows"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}}
+        "description": "Requires a signed-in viewer. Returns the active inventory from the configured Spoolman instance. Large inventories are paged by spool ID.",
+        "parameters":[{"$ref":"#/components/parameters/ReadOffset"},{"$ref":"#/components/parameters/ReadPrefix"}],
+        "responses": {"200":{"description":"Inventory or page of inventory records.","content":{"application/json":{"schema":{"oneOf":[{"type":"array","items":{"type":"object"}},{"type":"object","required":["items"],"properties":{"items":{"type":"array","items":{"type":"object"}},"next_offset":{"type":"integer"},"prefix":{"type":"string"}}}]}}}}, "400":{"$ref":"#/components/responses/Problem"}, "503":{"$ref":"#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}}
       }
     },
     "/positions/assignment": {
@@ -219,17 +266,17 @@
       "get": {
         "operationId": "list-spoolman-positions",
         "summary": "List printer positions",
-        "description": "Shows spool assignments, unassigned usage, unresolved bookings, and recent booking history for visible tools. Large responses return items and a next_offset when more data is available. Pass that offset unchanged to get the next page. Combine fragments by device and tool, appending history and merging open_prints by key.",
-        "parameters": [{"$ref": "#/components/parameters/ReadOffset"}],
+        "description": "Shows spool assignments, unassigned usage, unresolved bookings, and recent booking history for visible tools. Large responses return items and a next_offset when more data is available. Pass that offset and prefix unchanged to get the next page; a changed prefix returns 409 and the client restarts the read. Combine fragments by device and tool, appending history and merging open_prints by key.",
+        "parameters": [{"$ref": "#/components/parameters/ReadOffset"},{"$ref": "#/components/parameters/ReadPrefix"}],
         "responses": {
           "200": {"description": "Visible printer positions.", "content": {"application/json": {"schema": {"oneOf": [
               {
               "type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}
             },
-              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}}, "next_offset": {"type": "integer", "minimum": 1}}}
+              {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/PrinterPosition"}}, "next_offset": {"type": "integer", "minimum": 1}, "prefix":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
             ]}}}},
           "400": {"$ref": "#/components/responses/Problem"},
-          "403": {"$ref": "#/components/responses/Problem"},
+          "403": {"$ref": "#/components/responses/Problem"}, "409":{"$ref":"#/components/responses/Problem"},
           "503": {"$ref": "#/components/responses/Problem"}
         }
       },
@@ -271,6 +318,7 @@
   },
   "components": {
     "parameters": {
+      "ReadPrefix":{"name":"prefix","in":"query","schema":{"type":"string","pattern":"^[a-f0-9]{64}$"},"description":"Return the prefix from the previous page to detect concurrent changes."},
       "ReadOffset": {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}, "description": "Use 0 for an explicit first page, or pass the next_offset returned by the previous page."}
     },
     "schemas": {
@@ -382,7 +430,7 @@
       "Problem": {
         "description": "The operation could not be completed.",
         "content": {"application/problem+json": {"schema": {"type": "object", "required": ["status", "code", "detail"], "properties": {
-          "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "code": {"type": "string", "enum": ["spoolman-connect/REQUEST_FAILED","spoolman-connect/BACKUP_CHANGED","spoolman-connect/BACKUP_ENDPOINT","spoolman-connect/BACKUP_FOLDER","spoolman-connect/BACKUP_INVALID","spoolman-connect/BACKUP_LIMIT","spoolman-connect/BACKUP_MATCH","spoolman-connect/BACKUP_PRINTING","spoolman-connect/BACKUP_SCOPE","spoolman-connect/BACKUP_TRANSFER","spoolman-connect/BOOKING_REVIEW","spoolman-connect/CHANGE_BOOKING_REVIEW","spoolman-connect/INVALID_URL","spoolman-connect/INVALID_WEIGHT","spoolman-connect/INVENTORY_PERMISSION","spoolman-connect/NO_SWITCH_COUNTER","spoolman-connect/PAUSE_REQUIRED","spoolman-connect/SPOOL_IN_USE","spoolman-connect/UNCONFIGURED","spoolman-connect/UPSTREAM"]}, "detail": {"type": "string"}
+          "type": {"type": "string"}, "title": {"type": "string"}, "status": {"type": "integer"}, "code": {"type": "string", "enum": ["spoolman-connect/REQUEST_FAILED","spoolman-connect/READ_PAGE_CHANGED","spoolman-connect/BACKUP_BUSY","spoolman-connect/BACKUP_CHANGED","spoolman-connect/BACKUP_ENDPOINT","spoolman-connect/BACKUP_FOLDER","spoolman-connect/BACKUP_INVALID","spoolman-connect/BACKUP_LIMIT","spoolman-connect/BACKUP_MATCH","spoolman-connect/BACKUP_PRINTING","spoolman-connect/BACKUP_SCOPE","spoolman-connect/BACKUP_TRANSFER","spoolman-connect/BOOKING_REVIEW","spoolman-connect/CHANGE_BOOKING_REVIEW","spoolman-connect/INVALID_URL","spoolman-connect/INVALID_WEIGHT","spoolman-connect/INVENTORY_PERMISSION","spoolman-connect/NO_SWITCH_COUNTER","spoolman-connect/PAUSE_REQUIRED","spoolman-connect/SPOOL_IN_USE","spoolman-connect/UNCONFIGURED","spoolman-connect/UPSTREAM"]}, "detail": {"type": "string"}
         }}}}
       },
       "Rows": {

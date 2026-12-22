@@ -19,9 +19,20 @@ import (
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
+	"github.com/tomatemozzarella/spoolman-connect/internal/storage"
 )
 
 func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
+	t.Run("legacy JSON", func(t *testing.T) { checkAssignmentsKeepSeparateCountersAndDoNotReplay(t, nil) })
+	t.Run("SQLite", func(t *testing.T) {
+		checkAssignmentsKeepSeparateCountersAndDoNotReplay(t, sqliteGrants(t.TempDir()).Database)
+	})
+	t.Run("PostgreSQL", func(t *testing.T) {
+		checkAssignmentsKeepSeparateCountersAndDoNotReplay(t, postgresGrants(t, t.TempDir()).Database)
+	})
+}
+
+func checkAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T, grant *wirerpc.DatabaseGrant) {
 	received := map[string]float64{}
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,6 +54,14 @@ func TestAssignmentsKeepSeparateCountersAndDoNotReplay(t *testing.T) {
 	}))
 	defer server.Close()
 	s := &spoolman{base: server.URL, directory: t.TempDir(), client: server.Client()}
+	if grant != nil {
+		db, _, err := storage.Open(t.Context(), *grant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		s.database = db
+	}
 	m := &module{}
 	m.spool.Store(s)
 	ctx := context.Background()
@@ -149,7 +168,7 @@ func TestPrintCancellationPreservesFinalExtrusion(t *testing.T) {
 		Job: &printReading{ID: "test", Active: true, Started: 1}}}
 	after, changed := advance(before, &reading{MM: 107, Epoch: 1,
 		Job: &printReading{ID: "test", Active: false}})
-	if !changed || after.Pending != 7 || after.debitSpool() != 58 || after.Baseline.MM != 107 {
+	if !changed || after.Pending != 7 || after.DebitSpool() != 58 || after.Baseline.MM != 107 {
 		t.Fatalf("final measured extrusion was lost: %+v", after)
 	}
 }

@@ -1,4 +1,5 @@
 <script>
+  import IconButton from './icon-button.js';
   import { onDestroy } from 'svelte';
   let {host} = $props();
   let dialog;
@@ -38,7 +39,9 @@
 </script>
 
 <dialog bind:this={dialog} aria-label={t('confirmActionTitle')} onclose={() => settle(dialog.returnValue === 'yes')}>
-  <h2>{t('confirmActionTitle')}</h2>
+  <header><h2>{t('confirmActionTitle')}</h2>
+    <IconButton label={t('close')} icon="close" onclick={() => dialog.close('no')} />
+  </header>
   <p>{message}</p>
   <form method="dialog">
     {#if dismiss}
@@ -55,6 +58,7 @@
     overflow:auto; background:var(--surface,Canvas); color:var(--foreground,CanvasText); border:1px solid var(--border,#777);
     border-radius:.65rem; padding:1.15rem; }
   dialog::backdrop { background:#0009; }
+  header { display:flex; align-items:center; justify-content:space-between; }
   h2 { margin:0; font-size:1.15rem; }
   p { white-space:pre-line; overflow-wrap:anywhere; margin:.85rem 0 1.15rem; }
   form { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.45rem; }

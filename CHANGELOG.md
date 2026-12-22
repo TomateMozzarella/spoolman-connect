@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.6.0
+
+### Features
+
+- Support Prusa Connect Local 0.1.0-beta.4 and later. Save favorites, picker ordering, page sizes, and the print warning preference per signed-in user.
+- Add a weekly filament total card that fits in two dashboard grid columns.
+- Refine dropdown hover and selection states, replace the inventory favorites button with a compact star, and animate dashboard and settings tab changes.
+- Use matching borderless close icons throughout dialogs and align printer actions with the bottom of tool cards.
+- Put the favorites toggle next to the spool search in the dashboard and both print flows. Add a spool icon and version header to Help.
+
+### Database and architecture
+
+- Use host-granted SQLite by default, with PostgreSQL available as an alternative.
+- Automatically import legacy JSON settings, assignments, booking history, open deductions and statistics. Keep the original files as an upgrade snapshot.
+- Store position state, individual bookings and daily usage in separate tables. Index spool assignments, pending deductions, booking lookups and statistics.
+- Settle each debit and its statistics atomically without rereading or rewriting the entire history. Serialize SQLite writers and allow concurrent snapshot reads.
+- Aggregate all authorized printer statistics in one consistent database snapshot, including material and color breakdowns.
+
+### Bug fixes and reliability
+
+- Avoid writing empty records for disconnected printers and unobserved feeder slots. Save the first valid counter reading with its printer and tool identity in one operation.
+- Handle missing or null material and color categories during database migration.
+- Keep stale open-print usage available for review and prune records of removed printers according to retention rules.
+- Detect changes to earlier pages of large responses and reload them to prevent missing or duplicated records. Page large inventories as well as positions and statistics.
+- Stream backup imports, restore authorized positions and preferences atomically, and serialize large backup operations to reduce peak memory. Reduce the module memory budget from 512 MiB to 384 MiB.
+
+### Security
+
+- Keep personal settings scoped to the signed-in user and reject unknown picker-layout fields.
+- Preserve the existing printer visibility and operate-permission checks for backup export, preview and restore. Keep backups and temporary transfers inside the granted data directory.
+- Classify database failures without exposing connection credentials in logs.
+
+### API and development
+
+- Provide dedicated upload and download routes for large backups, retaining the deprecated transfer endpoint for compatibility.
+- Document retryable backup failures and paginated responses in OpenAPI.
+- Split storage, position tracking, usage aggregation and HTTP handling into internal packages. Test migrations, booking durability, permissions and concurrent operations on SQLite and PostgreSQL.
+
 ## 0.5.1
 
 ### Bug fixes

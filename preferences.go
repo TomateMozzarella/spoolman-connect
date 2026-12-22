@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,7 @@ func nextPreferenceVersion(current string) string {
 
 func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 	if !m.canEditInventory(r) {
-		problem(w, http.StatusForbidden, "Permission to configure the extension is required.")
+		httpapi.Problem(w, http.StatusForbidden, "Permission to configure the extension is required.")
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -31,27 +32,27 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 		current, version, directory := m.configured, m.preferenceVersion, m.dataDirectory
 		m.writes.RUnlock()
 		if directory == "" {
-			problem(w, http.StatusServiceUnavailable, "The data directory is not available yet.")
+			httpapi.Problem(w, http.StatusServiceUnavailable, "The data directory is not available yet.")
 			return
 		}
 		current.URL = ""
-		jsonResponse(w, storedPreferences{Version: version, Values: current})
+		httpapi.JSONResponse(w, storedPreferences{Version: version, Values: current})
 		return
 	}
 	var next storedPreferences
-	if !decodeJSON(w, r, 4096, &next) || !validPreferences(next.Values) ||
+	if !httpapi.DecodeJSON(w, r, 4096, &next) || !validPreferences(next.Values) ||
 		(next.SchemaVersion != 0 && next.SchemaVersion != dataSchemaVersion) {
-		problem(w, http.StatusBadRequest, "Invalid settings.")
+		httpapi.Problem(w, http.StatusBadRequest, "Invalid settings.")
 		return
 	}
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	if m.dataDirectory == "" {
-		problem(w, http.StatusServiceUnavailable, "The data directory is not available yet.")
+		httpapi.Problem(w, http.StatusServiceUnavailable, "The data directory is not available yet.")
 		return
 	}
 	if next.Version != m.preferenceVersion {
-		problem(w, http.StatusPreconditionFailed, "The settings were changed. Reload them before saving.")
+		httpapi.Problem(w, http.StatusPreconditionFailed, "The settings were changed. Reload them before saving.")
 		return
 	}
 	next.Version = nextPreferenceVersion(m.preferenceVersion)
@@ -73,7 +74,7 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			logFailure("backup_failed", err, "stage=folder")
-			codedProblem(w, 422, "BACKUP_FOLDER", "The backup folder is unavailable.")
+			httpapi.CodedProblem(w, 422, "BACKUP_FOLDER", "The backup folder is unavailable.")
 			return
 		}
 	}
@@ -84,21 +85,22 @@ func (m *module) preferences(w http.ResponseWriter, r *http.Request) {
 	s, policy, err := runtimeSettings(cfg, filepath.Join(active, "assignments"))
 	if previous := m.spool.Load(); err == nil && previous != nil && s != nil && !s.invalid {
 		s.keySeed, s.connectionID = previous.keySeed, previous.connectionID
-		err = s.loadStatisticsGeneration()
+		s.database = m.database
+		err = s.loadStatisticsGenerationContext(r.Context())
 	}
 	if err != nil {
 		logFailure("preferences_failed", err, "stage=prepare")
-		problem(w, http.StatusServiceUnavailable, "The settings could not be prepared.")
+		httpapi.Problem(w, http.StatusServiceUnavailable, "The settings could not be prepared.")
 		return
 	}
-	if err := writeJSON(active, preferencesFile, next); err != nil {
+	if err := updateMetadataContext(r.Context(), m.database, active, preferencesFile, next); err != nil {
 		logFailure("preferences_failed", err, "stage=save")
-		problem(w, http.StatusServiceUnavailable, "The settings could not be saved.")
+		httpapi.Problem(w, http.StatusServiceUnavailable, "The settings could not be saved.")
 		return
 	}
 	m.preferenceVersion = next.Version
 	m.publishSettings(cfg, s, policy)
-	jsonResponse(w, next)
+	httpapi.JSONResponse(w, next)
 }
 
 func validPreferences(cfg settings) bool {

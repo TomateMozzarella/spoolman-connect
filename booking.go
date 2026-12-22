@@ -14,13 +14,6 @@ import (
 type debitAttempt = booking.Attempt
 type bookedUsage = booking.Entry
 
-func (a assignment) debitSpool() int {
-	if a.PendingSpool > 0 {
-		return a.PendingSpool
-	}
-	return a.SpoolID
-}
-
 func (s *spoolman) completeBooking(a assignment, state string) assignment {
 	generation := s.statsGeneration.Load()
 	if a.StatsGeneration != generation {
@@ -28,9 +21,9 @@ func (s *spoolman) completeBooking(a assignment, state string) assignment {
 		a.StatsGeneration = generation
 	}
 	if s.statsMode != "paused" {
-		a.addUsageDay(time.Now(), s.usageProfile(a.debitSpool()), s.statsRetention)
+		addUsageDay(&a, time.Now(), s.usageProfile(a.DebitSpool()), s.statsRetention)
 	}
-	resolved := a.recordBooking(state, s.grams(a.debitSpool(), a.Pending))
+	resolved := a.RecordBooking(state, s.grams(a.DebitSpool(), a.Pending), time.Now())
 	resolved.History = s.visibleHistory(resolved.History)
 	return resolved
 }
@@ -45,22 +38,6 @@ func (s *spoolman) visibleHistory(history []bookedUsage) []bookedUsage {
 	}
 	cutoff := time.Now().AddDate(0, 0, -days)
 	return slices.DeleteFunc(slices.Clone(history), func(entry bookedUsage) bool { return entry.At.Before(cutoff) })
-}
-
-func (a assignment) recordBooking(state string, grams float64) assignment {
-	entry := bookedUsage{
-		Job: a.PendingPrint.Job, Name: a.PendingPrint.Name, SpoolID: a.debitSpool(),
-		MM: a.Pending, Grams: grams, At: time.Now(), State: state, Retried: a.Attempt != nil && a.Attempt.Retried,
-	}
-	if entry.Retried {
-		entry.Reason = a.Attempt.Reason
-	}
-	a.History = booking.Merge(a.History, entry)
-	a.Pending, a.PendingSpool, a.PendingReason = 0, 0, ""
-	a.PendingPrint, a.Attempt = openUsage{}, nil
-	a.DialFailures, a.NextAttempt = 0, time.Time{}
-	a.Version++
-	return a
 }
 
 func (s *spoolman) bookingRoll(ctx context.Context, id int) (spool, error) {
@@ -84,7 +61,7 @@ func (s *spoolman) debitRoll(ctx context.Context, id int) (spool, error) {
 }
 
 func (s *spoolman) retryReviewedBooking(ctx context.Context, key string, a assignment) error {
-	roll, err := s.debitRoll(ctx, a.debitSpool())
+	roll, err := s.debitRoll(ctx, a.DebitSpool())
 	if err != nil {
 		return err
 	}
@@ -95,10 +72,10 @@ func (s *spoolman) retryReviewedBooking(ctx context.Context, key string, a assig
 		a.Attempt = &debitAttempt{At: time.Now(), LastUsed: roll.LastUsed}
 	}
 	a.Version++
-	if err := s.save(key, a); err != nil {
+	if err := s.saveContext(ctx, key, a, true); err != nil {
 		return err
 	}
-	log.Printf("Spoolman event=manual_retry spool=%d usage=%q reason=%q", a.debitSpool(), s.usageLabel(a.debitSpool(), a.Pending), reason)
+	log.Printf("Spoolman event=manual_retry spool=%d usage=%q reason=%q", a.DebitSpool(), s.usageLabel(a.DebitSpool(), a.Pending), reason)
 	return s.sendBooking(context.WithoutCancel(ctx), key, a)
 }
 
@@ -113,7 +90,7 @@ func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment,
 		a.PendingReason = ""
 		a.Attempt = nil
 		a.Version++
-		if err := s.save(key, a); err != nil {
+		if err := s.saveContext(ctx, key, a, true); err != nil {
 			return err
 		}
 		if err := s.finishBooking(ctx, key, a); err != nil {
@@ -121,7 +98,7 @@ func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment,
 		}
 		if !s.quietBookings {
 			log.Printf("Spoolman event=booking_resumed device=%q tool=%q spool=%d usage=%q", device, tool,
-				a.debitSpool(), s.usageLabel(a.debitSpool(), a.Pending))
+				a.DebitSpool(), s.usageLabel(a.DebitSpool(), a.Pending))
 		}
 		return nil
 	}
@@ -130,7 +107,7 @@ func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment,
 		time.Since(attempt.At) < 30*time.Second {
 		return nil
 	}
-	id := a.debitSpool()
+	id := a.DebitSpool()
 	roll, err := s.bookingRoll(ctx, id)
 	if err != nil {
 		return fmt.Errorf("check last_used for spool #%d: %w", id, err)
@@ -142,7 +119,7 @@ func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment,
 		(attempt.LastUsed == nil || roll.LastUsed.After(*attempt.LastUsed))
 	a.Attempt = &evidence
 	a.Version++
-	if err := s.save(key, a); err != nil {
+	if err := s.saveContext(ctx, key, a, true); err != nil {
 		return err
 	}
 	log.Printf("Spoolman event=booking_last_used_checked device=%q tool=%q spool=%d usage=%q timestamp_advanced=%t",

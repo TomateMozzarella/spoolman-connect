@@ -5,10 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
 	"io"
 	"log"
 	"maps"
@@ -26,6 +28,7 @@ import (
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 	"github.com/tomatemozzarella/spoolman-connect/internal/backuptransfer"
 	"github.com/tomatemozzarella/spoolman-connect/internal/jsonstore"
+	"github.com/tomatemozzarella/spoolman-connect/internal/storage"
 )
 
 const backupLimit = 64 << 20
@@ -125,14 +128,23 @@ func portableSettings(cfg settings) settings {
 	return cfg
 }
 
-// The write lock keeps the snapshot consistent across assignment files and preferences.
-func (m *module) collectBackup(devices []deviceapi.Device) (backupData, error) {
-	b := backupData{Format: 1, Preferences: portableSettings(m.configured), Statistics: map[string]int64{}, Assignments: map[string]backupRecord{}}
-	dir := filepath.Join(m.dataFolder(), "assignments")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return b, err
+// JSON needs an exclusive lock. SQL exports can use a read transaction while
+// tracking continues, with only the runtime and preferences held stable.
+func (m *module) lockBackupRead() func() {
+	m.writes.RLock()
+	if m.database != nil {
+		return m.writes.RUnlock
 	}
+	m.writes.RUnlock()
+	m.writes.Lock()
+	return m.writes.Unlock
+}
+
+func (m *module) collectBackup(devices []deviceapi.Device) (backupData, error) {
+	return m.collectBackupContext(context.Background(), devices)
+}
+func (m *module) collectBackupContext(ctx context.Context, devices []deviceapi.Device) (backupData, error) {
+	b := backupData{Format: 1, Preferences: portableSettings(m.configured), Statistics: map[string]int64{}, Assignments: map[string]backupRecord{}}
 	positions := map[string]*backupPosition{}
 	if s := m.spool.Load(); s != nil && !s.invalid {
 		b.ActiveStatistics = s.statisticsKey()
@@ -145,46 +157,67 @@ func (m *module) collectBackup(devices []deviceapi.Device) (backupData, error) {
 			}
 		}
 	}
-	var size int64
-	for _, entry := range entries {
-		name := entry.Name()
-		if positions[name] == nil && name != b.ActiveStatistics {
-			continue
-		}
-		info, err := entry.Info()
+	s := m.spool.Load()
+	if b.ActiveStatistics == "" {
+		return b, nil
+	}
+	if s.database != nil {
+		err := s.database.Snapshot(ctx, func(snapshot *storage.Snapshot) error {
+			data, err := snapshot.Metadata(b.ActiveStatistics)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = os.ErrNotExist
+			}
+			return fillBackup(&b, positions, []byte(data), err, func(key string, limit int64) (assignment, int64, error) {
+				return decodeDatabasePosition(snapshot.Position(key, limit))
+			})
+		})
+		return b, err
+	}
+	data, err := readMetadata(nil, s.directory, b.ActiveStatistics)
+	err = fillBackup(&b, positions, data, err, func(key string, limit int64) (assignment, int64, error) {
+		info, err := os.Lstat(filepath.Join(s.directory, key))
 		if err != nil {
-			return b, err
+			return assignment{}, 0, err
 		}
 		if !info.Mode().IsRegular() {
-			return b, errors.New("invalid backup source file")
+			return assignment{}, 0, errors.New("invalid backup source file")
 		}
-		size += info.Size()
-		if size > backupLimit {
-			return b, errBackupLimit
-		}
-		if statisticsFilename(name) {
-			data, err := os.ReadFile(filepath.Join(dir, name))
-			if err != nil {
-				return b, err
-			}
-			var generation int64
-			if err := json.Unmarshal(data, &generation); err != nil {
-				return b, err
-			}
-			b.Statistics[name] = generation
-		} else {
-			a, bytesRead, err := readAssignment(dir, name, backupLimit-size+info.Size())
-			if err != nil {
-				return b, err
-			}
-			size += bytesRead - info.Size()
-			if size > backupLimit {
-				return b, errBackupLimit
-			}
-			b.Assignments[name] = backupRecord{Position: positions[name], State: a}
-		}
+		return s.readPosition(key, limit)
+	})
+	return b, err
+}
+
+func fillBackup(b *backupData, positions map[string]*backupPosition, data []byte, err error,
+	read func(string, int64) (assignment, int64, error)) error {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return b, nil
+	if err == nil {
+		var generation int64
+		if err := json.Unmarshal(data, &generation); err != nil {
+			return err
+		}
+		b.Statistics[b.ActiveStatistics] = generation
+	}
+	size := int64(len(data))
+	for key, position := range positions {
+		if size >= backupLimit {
+			return errBackupLimit
+		}
+		a, n, err := read(key, backupLimit-size)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		size += n
+		if size > backupLimit {
+			return errBackupLimit
+		}
+		b.Assignments[key] = backupRecord{Position: position, State: a}
+	}
+	return nil
 }
 
 func positionsForBackup(d deviceapi.Device) []string {
@@ -209,7 +242,7 @@ func validBackup(b backupData) bool {
 		a := record.State
 		if !assignmentFilename.MatchString(key) || a.Pending < 0 || a.Unassigned < 0 ||
 			(a.SchemaVersion != 0 && a.SchemaVersion != dataSchemaVersion) ||
-			a.SpoolID < 0 || a.PendingSpool < 0 || (a.Pending > 0 && a.debitSpool() <= 0) ||
+			a.SpoolID < 0 || a.PendingSpool < 0 || (a.Pending > 0 && a.DebitSpool() <= 0) ||
 			a.Version >= 1<<53-1 || a.Revision >= 1<<53-1 ||
 			a.PendingPrint.MM < 0 || (a.Baseline != nil && a.Baseline.MM < 0) {
 			return false
@@ -225,12 +258,12 @@ func validBackup(b backupData) bool {
 			}
 		}
 		for date, usage := range a.UsageDays {
-			if _, err := time.Parse(time.DateOnly, date); err != nil || !usage.Total.nonnegative() {
+			if _, err := time.Parse(time.DateOnly, date); err != nil || !usage.Total.Nonnegative() {
 				return false
 			}
 			for _, categories := range []map[string]usageTotals{usage.Materials, usage.Colors} {
 				for _, totals := range categories {
-					if !totals.nonnegative() {
+					if !totals.Nonnegative() {
 						return false
 					}
 				}
@@ -351,7 +384,7 @@ func hashBackup(encoder *json.Encoder, snapshot backupData) error {
 
 func (m *module) backupAccess(w http.ResponseWriter, r *http.Request) bool {
 	if !m.canEditInventory(r) {
-		problem(w, 403, "Permission to back up extension data is required.")
+		httpapi.Problem(w, 403, "Permission to back up extension data is required.")
 		return false
 	}
 	return true
@@ -361,21 +394,26 @@ func (m *module) dataBackup(w http.ResponseWriter, r *http.Request) {
 	if !m.backupAccess(w, r) {
 		return
 	}
+	if !m.backupRun.TryLock() {
+		httpapi.CodedProblem(w, 503, "BACKUP_BUSY", "Another backup operation is running. Please retry.")
+		return
+	}
+	defer m.backupRun.Unlock()
 	principal := routesapi.PrincipalOf(r)
 	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		backupFailure(w, err, "export_devices")
 		return
 	}
-	m.writes.Lock()
+	unlock := m.lockBackupRead()
 	if m.dataDirectory == "" {
-		m.writes.Unlock()
-		problem(w, 503, "The data directory is not available yet.")
+		unlock()
+		httpapi.Problem(w, 503, "The data directory is not available yet.")
 		return
 	}
-	b, err := m.collectBackup(devices)
+	b, err := m.collectBackupContext(r.Context(), devices)
 	directory := m.dataDirectory
-	m.writes.Unlock()
+	unlock()
 	if err != nil {
 		backupFailure(w, err, "export")
 		return
@@ -411,7 +449,7 @@ func (m *module) dataBackup(w http.ResponseWriter, r *http.Request) {
 			backupFailure(w, err, "export_read")
 			return
 		}
-		jsonResponse(w, backupPart{Data: chunk})
+		httpapi.JSONResponse(w, backupPart{Data: chunk})
 		return
 	}
 	id, err := m.backupDownloads.Start(routesapi.PrincipalOf(r), size, file, true)
@@ -420,7 +458,7 @@ func (m *module) dataBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	keep = true
-	jsonResponse(w, backupPart{Transfer: id, Size: size})
+	httpapi.JSONResponse(w, backupPart{Transfer: id, Size: size})
 }
 
 func (m *module) previewBackup(w http.ResponseWriter, r *http.Request) { m.importBackup(w, r, false) }
@@ -443,7 +481,7 @@ func readBackup(compressed io.Reader) (backupData, error) {
 	defer reader.Close()
 	limited := &io.LimitedReader{R: reader, N: backupLimit + 1}
 	decoder := json.NewDecoder(limited)
-	err = decoder.Decode(&b)
+	err = decodeBackupDocument(decoder, &b)
 	if err == nil {
 		if trailing := decoder.Decode(new(any)); trailing != io.EOF {
 			err = errors.New("invalid data after backup")
@@ -456,28 +494,55 @@ func readBackup(compressed io.Reader) (backupData, error) {
 }
 
 func backupTransferProblem(w http.ResponseWriter) {
-	codedProblem(w, http.StatusConflict, "BACKUP_TRANSFER", "The backup transfer is unavailable or has expired. Start the transfer again.")
+	httpapi.CodedProblem(w, http.StatusConflict, "BACKUP_TRANSFER", "The backup transfer is unavailable or has expired. Start the transfer again.")
 }
 
-func (m *module) transferBackup(w http.ResponseWriter, r *http.Request) {
+func (m *module) transferBackup(w http.ResponseWriter, r *http.Request) { m.readTransferPart(w, r, "") }
+func (m *module) beginBackupUpload(w http.ResponseWriter, r *http.Request) {
+	m.readTransferPart(w, r, "begin")
+}
+func (m *module) appendBackupUpload(w http.ResponseWriter, r *http.Request) {
+	m.readTransferPart(w, r, "append")
+}
+func (m *module) readBackupDownload(w http.ResponseWriter, r *http.Request) {
+	m.readTransferPart(w, r, "download")
+}
+
+func (m *module) readTransferPart(w http.ResponseWriter, r *http.Request, mode string) {
 	if !m.backupAccess(w, r) {
 		return
 	}
 	var part backupPart
-	if !decodeJSON(w, r, routesapi.MaxModuleBody, &part) ||
-		part.Offset < 0 || part.Size < 0 || part.Size > backupCompressedLimit || len(part.Data) > backuptransfer.ChunkSize {
-		codedProblem(w, http.StatusBadRequest, "BACKUP_INVALID", "Invalid backup transfer request.")
+	valid := true
+	if mode == "download" {
+		part.Transfer = r.PathValue("transfer")
+		var err error
+		part.Offset, err = strconv.Atoi(r.URL.Query().Get("offset"))
+		valid = err == nil
+	} else {
+		valid = httpapi.DecodeJSON(w, r, routesapi.MaxModuleBody, &part)
+		if mode == "append" {
+			valid = valid && part.Transfer == ""
+			part.Transfer = r.PathValue("transfer")
+		}
+	}
+	begin := part.Size > 0 && part.Transfer == "" && len(part.Data) == 0 && part.Offset == 0
+	appendPart := part.Size == 0 && part.Transfer != "" && len(part.Data) > 0
+	download := part.Size == 0 && part.Transfer != "" && len(part.Data) == 0
+	if !valid || part.Offset < 0 || part.Size < 0 || part.Size > backupCompressedLimit || len(part.Data) > backuptransfer.ChunkSize ||
+		(mode == "begin" && !begin) || (mode == "append" && !appendPart) || (mode == "download" && !download) {
+		httpapi.CodedProblem(w, http.StatusBadRequest, "BACKUP_INVALID", "Invalid backup transfer request.")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	owner := routesapi.PrincipalOf(r)
 	switch {
-	case part.Size > 0 && part.Transfer == "" && len(part.Data) == 0 && part.Offset == 0:
+	case begin:
 		m.writes.RLock()
 		directory := m.dataDirectory
 		m.writes.RUnlock()
 		if directory == "" {
-			problem(w, 503, "The data directory is not available yet.")
+			httpapi.Problem(w, 503, "The data directory is not available yet.")
 			return
 		}
 		file, err := backuptransfer.NewFile(directory)
@@ -491,22 +556,22 @@ func (m *module) transferBackup(w http.ResponseWriter, r *http.Request) {
 			backupTransferProblem(w)
 			return
 		}
-		jsonResponse(w, backupPart{Transfer: id})
-	case part.Size == 0 && len(part.Data) > 0:
+		httpapi.JSONResponse(w, backupPart{Transfer: id})
+	case appendPart:
 		if err := m.backupUploads.Append(owner, part.Transfer, part.Offset, part.Data); err != nil {
 			backupTransferProblem(w)
 			return
 		}
-		jsonResponse(w, map[string]int{"received": part.Offset + len(part.Data)})
-	case part.Size == 0 && part.Transfer != "":
+		httpapi.JSONResponse(w, map[string]int{"received": part.Offset + len(part.Data)})
+	case download:
 		chunk, err := m.backupDownloads.ReadChunk(owner, part.Transfer, part.Offset)
 		if err != nil {
 			backupTransferProblem(w)
 			return
 		}
-		jsonResponse(w, backupPart{Data: chunk})
+		httpapi.JSONResponse(w, backupPart{Data: chunk})
 	default:
-		codedProblem(w, http.StatusBadRequest, "BACKUP_INVALID", "Invalid backup transfer request.")
+		httpapi.CodedProblem(w, http.StatusBadRequest, "BACKUP_INVALID", "Invalid backup transfer request.")
 	}
 }
 
@@ -514,9 +579,14 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 	if !m.backupAccess(w, r) {
 		return
 	}
+	if !m.backupRun.TryLock() {
+		httpapi.CodedProblem(w, 503, "BACKUP_BUSY", "Another backup operation is running. Please retry.")
+		return
+	}
+	defer m.backupRun.Unlock()
 	var request backupRequest
-	if !decodeJSON(w, r, routesapi.MaxModuleBody, &request) || (request.Data == "") == (request.Upload == "") {
-		codedProblem(w, 400, "BACKUP_INVALID", "Invalid Spoolman Connect backup file.")
+	if !httpapi.DecodeJSON(w, r, routesapi.MaxModuleBody, &request) || (request.Data == "") == (request.Upload == "") {
+		httpapi.CodedProblem(w, 400, "BACKUP_INVALID", "Invalid Spoolman Connect backup file.")
 		return
 	}
 	var backup backupData
@@ -539,7 +609,7 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		return
 	}
 	if err != nil || !validBackup(backup) {
-		codedProblem(w, 400, "BACKUP_INVALID", "Invalid Spoolman Connect backup file.")
+		httpapi.CodedProblem(w, 400, "BACKUP_INVALID", "Invalid Spoolman Connect backup file.")
 		return
 	}
 	principal := routesapi.PrincipalOf(r)
@@ -547,11 +617,11 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 	directory, s := m.dataDirectory, m.spool.Load()
 	m.writes.RUnlock()
 	if directory == "" {
-		problem(w, 503, "The data directory is not available yet.")
+		httpapi.Problem(w, 503, "The data directory is not available yet.")
 		return
 	}
 	if s == nil || s.invalid {
-		codedProblem(w, 409, "BACKUP_ENDPOINT", "Configure the Spoolman address first.")
+		httpapi.CodedProblem(w, 409, "BACKUP_ENDPOINT", "Configure the Spoolman address first.")
 		return
 	}
 	devices, err := m.devices(r.Context(), principal)
@@ -561,12 +631,12 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 	}
 	targets, affected, ok := backupTargets(s, backup, devices)
 	if !ok {
-		codedProblem(w, 409, "BACKUP_MATCH", "The printers and tools in the backup must match available printers and tools unambiguously.")
+		httpapi.CodedProblem(w, 409, "BACKUP_MATCH", "The printers and tools in the backup must match available printers and tools unambiguously.")
 		return
 	}
 	for _, d := range affected {
 		if !m.canOperate(r.Context(), principal, d.ID) {
-			codedProblem(w, 403, "BACKUP_SCOPE", "You need permission to operate every printer affected by the restore.")
+			httpapi.CodedProblem(w, 403, "BACKUP_SCOPE", "You need permission to operate every printer affected by the restore.")
 			return
 		}
 	}
@@ -574,36 +644,41 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		var state string
 		_ = json.Unmarshal(d.State["/state"], &state)
 		if d.Connected && activeJobState(state) {
-			codedProblem(w, 409, "BACKUP_PRINTING", "Wait for the active prints to finish.")
+			httpapi.CodedProblem(w, 409, "BACKUP_PRINTING", "Wait for the active prints to finish.")
 			return
 		}
 	}
-	m.writes.Lock()
-	defer m.writes.Unlock()
+	if apply {
+		m.writes.Lock()
+		defer m.writes.Unlock()
+	} else {
+		unlock := m.lockBackupRead()
+		defer unlock()
+	}
 	// Target keys must still refer to the runtime checked above.
 	if m.spool.Load() != s || m.dataDirectory != directory {
-		codedProblem(w, 409, "BACKUP_CHANGED", "The data has changed. Review the restore preview again.")
+		httpapi.CodedProblem(w, 409, "BACKUP_CHANGED", "The data has changed. Review the restore preview again.")
 		return
 	}
-	current, err := m.collectBackup(affected)
+	current, err := m.collectBackupContext(r.Context(), affected)
 	if err != nil {
 		backupFailure(w, err, "restore_current")
 		return
 	}
 	records, preview, err := m.prepareRestore(backup, current, targets)
 	if err != nil {
-		codedProblem(w, 409, "BACKUP_MATCH", "The printers and tools in the backup must match unambiguously.")
+		httpapi.CodedProblem(w, 409, "BACKUP_MATCH", "The printers and tools in the backup must match unambiguously.")
 		return
 	}
 	if !apply {
-		jsonResponse(w, preview)
+		httpapi.JSONResponse(w, preview)
 		return
 	}
 	if request.Token != preview.Token {
-		codedProblem(w, 409, "BACKUP_CHANGED", "The data has changed. Review the restore preview again.")
+		httpapi.CodedProblem(w, 409, "BACKUP_CHANGED", "The data has changed. Review the restore preview again.")
 		return
 	}
-	if err := m.activateRestore(backup, records); err != nil {
+	if err := m.activateRestoreContext(r.Context(), backup, records); err != nil {
 		backupFailure(w, err, "restore_save")
 		return
 	}
@@ -611,10 +686,16 @@ func (m *module) importBackup(w http.ResponseWriter, r *http.Request, apply bool
 		m.backupUploads.Forget(routesapi.PrincipalOf(r), request.Upload)
 	}
 	log.Printf("Spoolman event=backup_restored records=%d matched=%d pending=%d", preview.Records, preview.Matched, preview.Pending)
-	jsonResponse(w, map[string]bool{"saved": true})
+	httpapi.JSONResponse(w, map[string]bool{"saved": true})
 }
 
 func (m *module) activateRestore(b backupData, assignments map[string]assignment) error {
+	return m.activateRestoreContext(context.Background(), b, assignments)
+}
+func (m *module) activateRestoreContext(ctx context.Context, b backupData, assignments map[string]assignment) error {
+	if m.database != nil {
+		return m.activateDatabaseRestore(ctx, b, assignments)
+	}
 	version := nextPreferenceVersion(m.preferenceVersion)
 	name := "restore-" + version
 	dir := filepath.Join(m.dataDirectory, name)
@@ -654,7 +735,7 @@ func (m *module) activateRestore(b backupData, assignments map[string]assignment
 	}
 	previous := m.spool.Load()
 	s.keySeed, s.connectionID = previous.keySeed, previous.connectionID
-	if err := s.loadStatisticsGeneration(); err != nil {
+	if err := s.loadStatisticsGenerationContext(ctx); err != nil {
 		return err
 	}
 	if err := writeJSON(m.dataDirectory, activeDataFile, name); err != nil {
@@ -723,10 +804,10 @@ func pruneRestoreDirectories(directory, active string) error {
 func backupFailure(w http.ResponseWriter, err error, stage string) {
 	logFailure("backup_failed", err, "stage=%s", stage)
 	if errors.Is(err, errBackupLimit) {
-		codedProblem(w, http.StatusRequestEntityTooLarge, "BACKUP_LIMIT", "The backup exceeds the 64 MiB archive limit.")
+		httpapi.CodedProblem(w, http.StatusRequestEntityTooLarge, "BACKUP_LIMIT", "The backup exceeds the 64 MiB archive limit.")
 		return
 	}
-	problem(w, 503, "The backup could not be processed.")
+	httpapi.Problem(w, 503, "The backup could not be processed.")
 }
 
 func validBackupPreferences(cfg settings) bool {
@@ -776,7 +857,9 @@ func (m *module) followBackups(ctx context.Context) {
 }
 
 func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
-	m.backupRun.Lock()
+	if !m.backupRun.TryLock() {
+		return nil
+	}
 	defer m.backupRun.Unlock()
 	m.writes.RLock()
 	config, directory, version := m.configured, m.dataDirectory, m.preferenceVersion
@@ -851,13 +934,13 @@ func (m *module) automaticBackup(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	m.writes.Lock()
+	unlock := m.lockBackupRead()
 	if m.configured != config || m.dataDirectory != directory || m.preferenceVersion != version {
-		m.writes.Unlock()
+		unlock()
 		return nil
 	}
-	b, err := m.collectBackup(devices)
-	m.writes.Unlock()
+	b, err := m.collectBackupContext(ctx, devices)
+	unlock()
 	if err != nil {
 		return err
 	}
@@ -970,4 +1053,38 @@ func isAutomaticBackup(root *os.Root, name string) bool {
 	decoder := json.NewDecoder(io.LimitReader(data, backupLimit+1))
 	return decoder.Decode(&header) == nil && decoder.Decode(new(any)) == io.EOF && header.Format == 1 &&
 		name == "spoolman-connect-"+header.Created.UTC().Format("20060102T150405.000000000Z")+".json"
+}
+
+func (m *module) activateDatabaseRestore(ctx context.Context, b backupData, assignments map[string]assignment) error {
+	version := nextPreferenceVersion(m.preferenceVersion)
+	cfg := b.Preferences
+	current := m.configured
+	cfg.BackupEnabled, cfg.BackupFolder, cfg.BackupHours, cfg.BackupKeep =
+		current.BackupEnabled, current.BackupFolder, current.BackupHours, current.BackupKeep
+	raw, err := json.Marshal(storedPreferences{SchemaVersion: dataSchemaVersion, Version: version, Values: cfg})
+	if err != nil {
+		return err
+	}
+	previous := m.spool.Load()
+	cfg.URL = current.URL
+	s, policy, err := runtimeSettings(cfg, previous.directory)
+	if err != nil {
+		return err
+	}
+	s.database, s.keySeed, s.connectionID = m.database, previous.keySeed, previous.connectionID
+	s.statsGeneration.Store(previous.statsGeneration.Load())
+	if err := m.database.Update(ctx, func(tx *storage.Write) error {
+		for key, a := range assignments {
+			a.ConnectionID = s.connectionID
+			if err := saveDatabasePosition(tx, key, a); err != nil {
+				return err
+			}
+		}
+		return tx.SetMetadata(preferencesFile, string(raw))
+	}); err != nil {
+		return err
+	}
+	m.preferenceVersion = version
+	m.publishSettings(cfg, s, policy)
+	return nil
 }

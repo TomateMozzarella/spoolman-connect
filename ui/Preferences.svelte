@@ -1,6 +1,6 @@
 <script>
   import SelectMenu from './select-menu.js';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import ConfirmAction from './confirm-action.js';
   import LogSettings from './log-settings.js';
   let settingsContent = $state();
@@ -28,6 +28,18 @@
   let disabled = $derived(!saved || busy);
   let section = $state('preferencesAppearance');
   const sections = ['preferencesAppearance','preferencesPrint','preferencesBooking','backupTitle','preferencesLog'];
+  async function selectSection(item) {
+    if (item === section) return;
+    const direction = sections.indexOf(item) > sections.indexOf(section) ? 1 : -1;
+    section = item;
+    await tick();
+    settingsContent.scrollTop = 0;
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      settingsContent.getAnimations().forEach(animation => animation.cancel());
+      settingsContent.animate([{opacity:0.6, transform:`translateX(${direction*18}px)`},{opacity:1,transform:'none'}],
+        {duration:180,easing:'ease-out'});
+    }
+  }
   let dirty = $derived(saved && Object.keys(defaults).some((key) => form[key] !== preferenceValue(saved.values[key], defaults[key])));
 
   async function load() {
@@ -87,7 +99,7 @@
     const key = {
       BACKUP_INVALID:'backupInvalid', BACKUP_MATCH:'backupMatch', BACKUP_ENDPOINT:'backupEndpoint',
       BACKUP_SCOPE:'backupScope', BACKUP_CHANGED:'backupChanged', BACKUP_PRINTING:'backupPrinting',
-      BACKUP_LIMIT:'backupTooLarge', BACKUP_TRANSFER:'backupTransferFailed',
+      BACKUP_LIMIT:'backupTooLarge', BACKUP_TRANSFER:'backupTransferFailed', BACKUP_BUSY:'backupBusy',
     }[error.code?.split('/').at(-1)];
     return t(key || 'backupFailed');
   }
@@ -162,14 +174,12 @@
   {#if !forbidden}
     <nav class="settings-sections" aria-label={t('view_settings')}>
       {#each sections as item (item)}
-        <button type="button" aria-pressed={section === item} onclick={() => {
-          section = item;
-          settingsContent.scrollTop = 0;
-        }}>{t(item)}</button>
+        <button type="button" aria-pressed={section === item} onclick={() => selectSection(item)}>{t(item)}</button>
       {/each}
     </nav>
   {/if}
   <div class="settings-content" bind:this={settingsContent}>
+    {#if inventory.personal.error}<p role="alert">{t('personalSettingsFailed')}</p>{/if}
   {#if forbidden}
   {@render tablePreferences()}
   <p role="status">{status}</p>

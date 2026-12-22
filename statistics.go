@@ -2,19 +2,21 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
+	"github.com/tomatemozzarella/spoolman-connect/internal/usage"
 )
 
 type filamentProfile struct {
@@ -23,46 +25,8 @@ type filamentProfile struct {
 	color      string
 }
 
-type usageTotals struct {
-	MM        float64 `json:"mm"`
-	Grams     float64 `json:"grams"`
-	UnknownMM float64 `json:"unknown_mm,omitempty"`
-}
-
-func (t usageTotals) plus(other usageTotals) usageTotals {
-	return usageTotals{t.MM + other.MM, t.Grams + other.Grams, t.UnknownMM + other.UnknownMM}
-}
-
-func (t usageTotals) nonnegative() bool {
-	return t.MM >= 0 && t.Grams >= 0 && t.UnknownMM >= 0
-}
-
-type usageDay struct {
-	Total     usageTotals            `json:"total"`
-	Materials map[string]usageTotals `json:"materials,omitempty"`
-	Colors    map[string]usageTotals `json:"colors,omitempty"`
-}
-
-func (d usageDay) plus(other usageDay) usageDay {
-	d.Total = d.Total.plus(other.Total)
-	if len(other.Materials) > 0 && d.Materials == nil {
-		d.Materials = make(map[string]usageTotals, len(other.Materials))
-	}
-	if len(other.Colors) > 0 && d.Colors == nil {
-		d.Colors = make(map[string]usageTotals, len(other.Colors))
-	}
-	for key, value := range other.Materials {
-		addCategory(d.Materials, key, value)
-	}
-	for key, value := range other.Colors {
-		addCategory(d.Colors, key, value)
-	}
-	return d
-}
-
-func addCategory(totals map[string]usageTotals, key string, usage usageTotals) {
-	totals[key] = totals[key].plus(usage)
-}
+type usageTotals = usage.Totals
+type usageDay = usage.Day
 
 func statisticsRetention(setting string) int {
 	switch setting {
@@ -91,7 +55,10 @@ func (s *spoolman) statisticsKey() string {
 }
 
 func (s *spoolman) loadStatisticsGeneration() error {
-	data, err := os.ReadFile(filepath.Join(s.directory, s.statisticsKey()))
+	return s.loadStatisticsGenerationContext(context.Background())
+}
+func (s *spoolman) loadStatisticsGenerationContext(ctx context.Context) error {
+	data, err := readMetadataContext(ctx, s.database, s.directory, s.statisticsKey())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -106,7 +73,7 @@ func (s *spoolman) loadStatisticsGeneration() error {
 	return nil
 }
 
-func (a *assignment) addUsageDay(now time.Time, profile filamentProfile, retention int) {
+func addUsageDay(a *assignment, now time.Time, profile filamentProfile, retention int) {
 	today := now.UTC().Format(time.DateOnly)
 	days := maps.Clone(a.UsageDays)
 	if days == nil {
@@ -123,12 +90,12 @@ func (a *assignment) addUsageDay(now time.Time, profile filamentProfile, retenti
 	if delta.Grams == 0 {
 		delta.UnknownMM = delta.MM
 	}
-	day.Total = day.Total.plus(delta)
+	day.Total = day.Total.Add(delta)
 	materials, colors := make(map[string]usageTotals), make(map[string]usageTotals)
 	maps.Copy(materials, day.Materials)
 	maps.Copy(colors, day.Colors)
-	addCategory(materials, strings.TrimSpace(profile.material), delta)
-	addCategory(colors, profile.color, delta)
+	usage.AddCategory(materials, strings.TrimSpace(profile.material), delta)
+	usage.AddCategory(colors, profile.color, delta)
 	day.Materials, day.Colors = materials, colors
 	days[today] = day
 	a.UsageDays = days
@@ -151,10 +118,10 @@ func (m *module) printerUsageStatistics(w http.ResponseWriter, r *http.Request) 
 func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, grouped bool) {
 	principal := routesapi.PrincipalOf(r)
 	if principal == "" {
-		problem(w, http.StatusForbidden, "Sign-in is required to view usage statistics.")
+		httpapi.Problem(w, http.StatusForbidden, "Sign-in is required to view usage statistics.")
 		return
 	}
-	offset, paged, ok := readPageOffset(w, r)
+	offset, paged, ok := httpapi.ReadPageOffset(w, r)
 	if !ok {
 		return
 	}
@@ -168,7 +135,7 @@ func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, gr
 				Printers []printerUsage      `json:"printers"`
 			}{result, printers}
 		}
-		writeReadPage(w, legacy, offset, paged, func(yield func(usagePageItem) bool) {
+		httpapi.WriteReadPage(w, r, legacy, offset, paged, func(yield func(usagePageItem) bool) {
 			if !eachUsagePageItem(printerUsage{Days: result}, yield) {
 				return
 			}
@@ -188,11 +155,41 @@ func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, gr
 	devices, err := m.devices(r.Context(), principal)
 	if err != nil {
 		logFailure("device_list_failed", err, "source=statistics")
-		problem(w, 503, "The printers could not be loaded.")
+		httpapi.Problem(w, 503, "The printers could not be loaded.")
 		return
 	}
 	cutoff := statisticsCutoff(time.Now(), s.statsRetention)
 	generation := s.statsGeneration.Load()
+	if s.database != nil {
+		groups := make(map[string]string)
+		for _, d := range devices {
+			group := ""
+			if grouped {
+				group = d.ID
+				printers = append(printers, printerUsage{d.ID, d.Name, make(map[string]usageDay)})
+			}
+			for _, tool := range positions(d) {
+				groups[assignmentKey(s, d.ID, string(tool.ID))] = group
+			}
+		}
+		series, err := s.database.UsageByGroup(r.Context(), groups, generation, cutoff)
+		if err != nil {
+			httpapi.Problem(w, 503, "Usage statistics could not be loaded.")
+			return
+		}
+		for i := range printers {
+			if days := series[printers[i].ID]; days != nil {
+				printers[i].Days = days
+			}
+		}
+		for _, days := range series {
+			for date, day := range days {
+				result[date] = result[date].Add(day)
+			}
+		}
+		respond()
+		return
+	}
 	for _, d := range devices {
 		var days map[string]usageDay
 		if grouped {
@@ -200,9 +197,9 @@ func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, gr
 			printers = append(printers, printerUsage{d.ID, d.Name, days})
 		}
 		for _, tool := range positions(d) {
-			a, err := s.load(assignmentKey(s, d.ID, string(tool.ID)))
+			a, err := s.loadParts(r.Context(), assignmentKey(s, d.ID, string(tool.ID)), false, true)
 			if err != nil {
-				problem(w, 503, "Usage statistics could not be loaded.")
+				httpapi.Problem(w, 503, "Usage statistics could not be loaded.")
 				return
 			}
 			if a.StatsGeneration != generation {
@@ -212,9 +209,9 @@ func (m *module) writeUsageStatistics(w http.ResponseWriter, r *http.Request, gr
 				if date < cutoff {
 					continue
 				}
-				result[date] = result[date].plus(usage)
+				result[date] = result[date].Add(usage)
 				if grouped {
-					days[date] = days[date].plus(usage)
+					days[date] = days[date].Add(usage)
 				}
 			}
 		}
@@ -273,22 +270,22 @@ func eachUsagePageItem(series printerUsage, yield func(usagePageItem) bool) bool
 
 func (m *module) resetUsageStatistics(w http.ResponseWriter, r *http.Request) {
 	if !m.canEditInventory(r) {
-		problem(w, http.StatusForbidden, "Permission to reset usage statistics is required.")
+		httpapi.Problem(w, http.StatusForbidden, "Permission to reset usage statistics is required.")
 		return
 	}
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	s := m.spool.Load()
 	if s == nil || s.invalid {
-		problem(w, http.StatusConflict, "Spoolman is not configured.")
+		httpapi.Problem(w, http.StatusConflict, "Spoolman is not configured.")
 		return
 	}
 	generation := max(time.Now().UnixNano(), s.statsGeneration.Load()+1)
-	if err := writeJSON(s.directory, s.statisticsKey(), generation); err != nil {
+	if err := updateMetadataContext(r.Context(), s.database, s.directory, s.statisticsKey(), generation); err != nil {
 		logFailure("statistics_failed", err, "stage=reset")
-		problem(w, http.StatusServiceUnavailable, "Usage statistics could not be reset.")
+		httpapi.Problem(w, http.StatusServiceUnavailable, "Usage statistics could not be reset.")
 		return
 	}
 	s.statsGeneration.Store(generation)
-	jsonResponse(w, map[string]bool{"saved": true})
+	httpapi.JSONResponse(w, map[string]bool{"saved": true})
 }

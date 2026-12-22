@@ -41,6 +41,7 @@ export default function register(host) {
   }));
   host.register.page('spools', (anchor) => Page(anchor, { host, inventory }));
   host.register.card('filament-usage', (anchor) => UsageStatistics(anchor, {host, inventory, variant: 'compact'}));
+  host.register.card('filament-week-total', (anchor) => UsageStatistics(anchor, {host, inventory, variant: 'total'}));
   host.register.card('filament-trend', (anchor) => UsageStatistics(anchor, {host, inventory, variant: 'trend'}));
   host.register.deviceCard('loaded-spools', (anchor, props) => PrinterCard(anchor, {
     host, inventory, get deviceId() { return props.deviceId; },

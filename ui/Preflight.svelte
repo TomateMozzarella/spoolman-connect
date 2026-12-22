@@ -1,8 +1,9 @@
 <script>
+  import SpoolSearch from './spool-search.js';
   import { onMount } from 'svelte';
   import SpoolOption from './spool-option.js';
   import SpoolSummary from './spool-summary.js';
-  import { defaultPickerLayout, groupPickerSpools } from './filament.js';
+  import { groupPickerSpools } from './filament.js';
   import SpoolFilters from './spool-filters.js';
   import ConfirmAction from './confirm-action.js';
   import { parseFileRef, printDialogContext } from '@prusa/connect-ui/slots';
@@ -27,8 +28,8 @@
   let material = $state('');
   let color = $state('');
   let vendor = $state('');
-  const favorites = $derived(snapshot.favorites ?? []);
-  const pickerLayout = $derived(snapshot.pickerLayout ?? defaultPickerLayout);
+  const favorites = $derived(inventory.readFavorites());
+  const pickerLayout = $derived(inventory.readPickerLayout());
   const filteredSpools = $derived(snapshot.spools.filter(matchesSearch).sort((a,b) => a.id-b.id));
 
   function matchesSearch(spool) {
@@ -167,11 +168,10 @@
                 {@const chosen = filteredSpools.find((spool) => spool.id === selectedSpool)}
                 {@const otherGroups = groupPickerSpools(filteredSpools.filter((spool) => !suggestions.includes(spool)), favorites, pickerLayout)}
                 <div class="picker">
-                  <label>{t('preflightSpoolSearch')}
-                    <input type="search" bind:value={search} disabled={saving} placeholder={t('preflightSpoolSearchHint')} />
-                  </label>
-                  <SpoolFilters {t} spools={snapshot.spools} disabled={saving} showFavorites={pickerLayout.favorites}
-                    bind:material bind:color bind:vendor bind:onlyFavorites />
+                  <SpoolSearch {t} bind:value={search} disabled={saving}
+                    showFavorites={pickerLayout.favorites} bind:onlyFavorites />
+                  <SpoolFilters {t} spools={snapshot.spools} disabled={saving}
+                    bind:material bind:color bind:vendor />
                   <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard users to scroll results.) -->
                   <div class="spool-results" role="region" aria-label={t('pickerResults')} tabindex="0">
                     {#each [...(suggestions.length ? [{label:'preflightSuggestions',items:suggestions}] : []), ...otherGroups] as group (group.label)}
@@ -220,9 +220,8 @@
   .tool-choices :is(.badge,button) { box-sizing:border-box; height:2rem; line-height:1.2; font-size:.82rem; }
   .spool-results { display:grid; align-content:start; gap:.3rem; height:clamp(7rem,25dvh,12rem); overflow:auto; scrollbar-width:none; padding:.15rem; margin:.45rem 0; }
   .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:.45rem; }
-  .picker label { display: grid; gap: .25rem; margin-bottom: .35rem; }
   .swatch { display: inline-block; vertical-align: -.1em; width: .8em; height: .8em; border: 1px solid var(--border, #888); border-radius: 50%; }
-  button, input { color: inherit; background: var(--surface, Canvas); border: 1px solid var(--border, #888);
+  button { color: inherit; background: var(--surface, Canvas); border: 1px solid var(--border, #888);
     border-radius: .35rem; padding: .3rem .45rem; max-width: 100%; }
   button.primary { background:#ff733e; color:#201008; border-color:#ff733e; font-weight:600; }
   button:disabled { opacity: .55; }

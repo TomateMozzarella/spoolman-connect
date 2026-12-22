@@ -1,4 +1,7 @@
 {
+  "personalSettingsFailed":"Persönliche Einstellungen konnten nicht geladen oder gespeichert werden.",
+  "backupBusy": "Ein anderer Sicherungsvorgang läuft. Bitte erneut versuchen.",
+  "onlyFavorites": "Nur Favoriten",
   "printerPrinting": "Druck läuft",
   "printerPaused": "Pausiert",
   "printAssignmentWarning": "Dieser Druck ist noch aktiv. Prüfe, ob die Zuordnung zu der am Drucker eingelegten Rolle passt.",

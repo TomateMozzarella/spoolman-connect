@@ -215,7 +215,7 @@
   .trigger > span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .trigger:disabled { opacity:.55; cursor:default; }
   .trigger:enabled:is(:hover,[aria-expanded=true]) {
-    border-color:color-mix(in srgb,var(--border,#777) 80%,var(--foreground,CanvasText)); }
+    background:color-mix(in srgb,var(--background,Canvas) 94%,var(--foreground,CanvasText)); }
   .trigger:focus-visible { outline:1px solid color-mix(in srgb,var(--foreground,CanvasText) 55%,transparent); outline-offset:2px; }
   svg { flex:none; width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round;
     stroke-linejoin:round; transition:transform .15s ease; }
@@ -232,6 +232,8 @@
   .items button span { min-width:0; }
   .items button:disabled { opacity:.55; cursor:default; }
   .items button[aria-selected=true] { background:color-mix(in srgb,var(--primary,#ef7c45) 16%,transparent); }
-  .items button:enabled:is(:hover,.highlight) { box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 22%,transparent); }
+  .items button:enabled:not([aria-selected=true]):is(:hover,.highlight) { background:color-mix(in srgb,var(--popover,var(--card,Canvas)) 88%,var(--foreground,CanvasText)); }
+  .items button { box-shadow:none; outline:none; }
+  .items button:focus-visible { outline:2px solid var(--primary,#ef7c45); outline-offset:-2px; }
   .items button svg { color:var(--primary,#ef7c45); }
 </style>

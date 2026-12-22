@@ -1,7 +1,9 @@
 <script>
+  import IconButton from './icon-button.js';
+  import SpoolSearch from './spool-search.js';
   import SelectMenu from './select-menu.js';
   import { spoolPos, spoolNeg } from './spool-art.js';
-  import { remainingFraction, defaultPickerLayout, groupPickerSpools, matchesSpool, colourGroup, hexColour, toolLabel as formatToolLabel } from './filament.js';
+  import { remainingFraction, groupPickerSpools, matchesSpool, colourGroup, hexColour, toolLabel as formatToolLabel } from './filament.js';
   import { onMount, tick } from 'svelte';
   import UsageStatistics from './usage-statistics.js';
   import Preferences from './preferences.js';
@@ -44,10 +46,10 @@
   let pickerFavorites = $state(false);
   let pickerMaterial = $state('');
   let syncOpen = $state(false);
-  const favorites = $derived(data.favorites ?? []);
-  const pickerLayout = $derived(data.pickerLayout ?? defaultPickerLayout);
-  const printWarningKey = $derived('spoolman-connect:' + host.namespace + ':hide-print-warning');
-  let printWarnings = $state(true);
+  const favorites = $derived(inventory.readFavorites());
+  const pickerLayout = $derived(inventory.readPickerLayout());
+  const printWarningKey = 'hide-print-warning';
+  const printWarnings = $derived(inventory.personal.get(printWarningKey) !== "true");
   const syncStatus = $derived(loading && connection !== 'ready' ? 'syncWaiting' :
     connection === 'ready' && !positionsError ? 'syncCurrent' :
     connection === 'unconfigured' || connection === 'invalid' ? 'syncSetup' : 'syncUnavailable');
@@ -69,14 +71,26 @@
   const views = ['overview', 'history', 'statistics'];
   const requestedView = new URLSearchParams(window.location.search).get('tab');
   let view = $state(views.includes(requestedView) ? requestedView : 'overview');
+  let tabContent = $state();
+  async function selectView(item) {
+    if (item === view) return;
+    const direction = views.indexOf(item) > views.indexOf(view) ? 1 : -1;
+    view = item;
+    await tick();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      tabContent?.getAnimations().forEach(animation => animation.cancel());
+      tabContent?.animate([{opacity:0.6, transform:`translateX(${direction * 20}px)`},{opacity:1,transform:'none'}],
+        {duration:180,easing:'ease-out'});
+    }
+  }
   let settingsDialog = $state();
   let helpDialog = $state();
   let settingsBusy = $state(false);
   let settingsOpen = $state(false);
   let refreshing = $state(false);
   const pageSizes = [10, 25, 50, 100, 0];
-  let spoolPageSize = $state(savedPageSize('inventory'));
-  let historyPageSize = $state(savedPageSize('history'));
+  const spoolPageSize = $derived(savedPageSize('inventory'));
+  const historyPageSize = $derived(savedPageSize('history'));
   let spoolPage = $state(1);
   let historySearch = $state('');
   const historyFilters = ['all', 'needsReview', 'toBook', 'recentBookings'];
@@ -188,19 +202,17 @@
 
   function savedPageSize(table) {
     try {
-      const saved = localStorage.getItem('spoolman-connect:page-size:' + table);
-      if (saved !== null && pageSizes.includes(Number(saved))) return Number(saved);
+      const saved = inventory.personal.get('page-size-' + table);
+      if (saved != null && pageSizes.includes(Number(saved))) return Number(saved);
     } catch {}
     return 50;
   }
 
   function changePageSize(table, size) {
-    try { localStorage.setItem('spoolman-connect:page-size:' + table, String(size)); } catch {}
+    try { inventory.personal.set('page-size-' + table, String(size)); } catch {}
     if (table === 'history') {
-      historyPageSize = size;
       historyPage = 1;
     } else {
-      spoolPageSize = size;
       spoolPage = 1;
     }
   }
@@ -305,13 +317,8 @@
     spoolPage = 1;
   }
 
-  onMount(() => {
-    try { printWarnings = localStorage.getItem(printWarningKey) !== 'true'; } catch {}
-  });
-
   function setPrintWarnings(enabled) {
-    printWarnings = enabled;
-    try { localStorage.setItem(printWarningKey, String(!enabled)); } catch {}
+    inventory.personal.set(printWarningKey,String(!enabled));
   }
 
   function openFilters() {
@@ -606,7 +613,7 @@
   {#if !deviceId}
     <nav class="views" aria-label="Spoolman Connect">
       {#each views.filter((item) => item !== 'statistics' || !data.statisticsMode) as item (item)}
-        <button type="button" aria-pressed={view === item} onclick={() => view = item}>
+        <button type="button" aria-pressed={view === item} onclick={() => selectView(item)}>
           {t('view_' + item)}{#if item === 'history' && reviewRows.length + unbookedPrints.length > 0}
             <span class="view-count">{reviewRows.length + unbookedPrints.length}</span>
           {/if}
@@ -614,6 +621,8 @@
       {/each}
     </nav>
   {/if}
+  {#if inventory.personal.error}<p role="alert" class="inventory-error">{t('personalSettingsFailed')}</p>{/if}
+  <div bind:this={tabContent} class="tab-content">
   {#if !deviceId && view === 'statistics'}
     <UsageStatistics {host} {inventory} />
   {:else if loading && !connection}
@@ -658,10 +667,12 @@
               <span class="print-state" role="status">{t(printer.paused ? 'printerPaused' : 'printerPrinting')}</span>
             {/if}
             {#if tools.filter((tool) => tool.tool).length > 1}
+              <div class="printer-actions">
               <button type="button" disabled={!firstFree || saving || positionsError || connection !== 'ready'}
                 onclick={() => firstFree && chooseFor(firstFree, true)}>{t('quickAssign')}</button>
               <button type="button" disabled={!releasable.length || saving || positionsError || connection !== 'ready'}
                 onclick={() => releaseAll(printer.name || printer.device, releasable)}>{t('releaseAll')}</button>
+              </div>
             {/if}
           </div>
           <div class="printer-tools">
@@ -790,7 +801,10 @@
         {/if}
       </div>
       <div class="filters inventory-filters">
-        <label>{t('search')}<input type="search" placeholder={t('search')} bind:value={search} oninput={() => spoolPage = 1} /></label>
+        <label>{t('search')}<div class="inventory-search"><input type="search" placeholder={t('search')} bind:value={search} oninput={() => spoolPage = 1} />
+          <button type="button" class="favorite inventory-star" aria-label={t('favorites')} title={t('favorites')} aria-pressed={favoritesOnly}
+            onclick={() => { favoritesOnly = !favoritesOnly; spoolPage = 1; }}>{@render favoriteIcon()}</button>
+        </div></label>
         <button type="button" class="filter-trigger" aria-label={t('filterSpools') + (filterCount ? ' (' + filterCount + ')' : '')} onclick={openFilters}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7z" /></svg>
           {#if filterCount}<span>{filterCount}</span>{/if}
@@ -806,7 +820,6 @@
           <SelectMenu label={t('spoolAction')} bind:value={assignmentFilter} onchange={() => spoolPage = 1} disabled={positionsError}
             height="2.65rem" options={[{value:'',label:t('all')},{value:'assigned',label:t('assigned')},{value:'unassigned',label:t('notAssigned')}]} />
         </label>
-        <button type="button" aria-pressed={favoritesOnly} onclick={() => { favoritesOnly = !favoritesOnly; spoolPage = 1; }}>★ {t('favorites')}</button>
         {#if favoritesOnly || search || assignmentFilter || Object.values(filters).some(Boolean)}
           <button type="button" onclick={() => { search = ''; assignmentFilter = ''; favoritesOnly = false; filters = {material:'', color:'', vendor:'', location:''}; spoolPage = 1; }}>{t('resetFilters')}</button>
         {/if}
@@ -872,6 +885,7 @@
       {/if}
     {/if}
   {/if}
+  </div>
   <dialog class="filter-dialog" bind:this={filterDialog} aria-label={t('filterSpools')} onpointerdown={dismissOnBackdrop}>
     <div class="filter-dialog-head">
       <h2>{t('filterSpools')}</h2>
@@ -879,6 +893,7 @@
         aria-pressed={draftFavorites} onclick={() => draftFavorites = !draftFavorites}>
         {@render favoriteIcon()}
       </button>
+      <IconButton label={t('close')} icon="close" onclick={() => filterDialog.close()} />
     </div>
     <form onsubmit={applyFilters}>
       {#each filterOptions as filter (filter.key)}
@@ -904,16 +919,18 @@
     onclose={() => { if (!settingsDialog.open) settingsOpen = false; }}>
     <div class="dialog-heading">
       <h2>{t('view_settings')}</h2>
-      <form method="dialog"><button type="submit" disabled={settingsBusy}>{t('close')}</button></form>
+      <IconButton label={t('close')} icon="close" disabled={settingsBusy} onclick={() => settingsDialog.close()} />
     </div>
     {#if settingsOpen}<Preferences {host} {inventory} {tablePreferences} {printWarnings} {setPrintWarnings} bind:busy={settingsBusy} />{/if}
   </dialog>
   <dialog class="help-dialog" bind:this={helpDialog} aria-label={t('helpAbout')} onpointerdown={dismissOnBackdrop}>
     <div class="dialog-heading">
-      <h2>{t('helpAbout')}</h2>
-      <form method="dialog"><button type="submit">{t('close')}</button></form>
+      <div class="help-brand">
+        {@render spoolArt('#f47e45')}
+        <div><h2>{t('helpAbout')}</h2><p class="help-identity"><strong>Spoolman Connect</strong>{#if data.installedVersion} <small>v{data.installedVersion}</small>{/if}</p></div>
+      </div>
+      <IconButton label={t('close')} icon="close" onclick={() => helpDialog.close()} />
     </div>
-    <p class="help-identity"><strong>Spoolman Connect</strong>{#if data.installedVersion} <small>v{data.installedVersion}</small>{/if}</p>
     <nav class="help-links" aria-label={t('helpAbout')}>
       {#each [['helpProject',''], ['helpChangelog','/blob/main/CHANGELOG.md'], ['helpUpdates','/releases/latest'], ['helpDocumentation','/blob/main/README.md']] as [label, path] (label)}
         <a href={'https://github.com/TomateMozzarella/spoolman-connect' + path} target="_blank" rel="noopener noreferrer">{t(label)} <span aria-hidden="true">↗</span></a>
@@ -928,9 +945,7 @@
       <div><h2>{t(bookingRow?.pending_mm > 0 ? 'pendingTitle' : 'openUsage')}</h2>
         {#if bookingRow}<p class="muted">{bookingRow.name || bookingRow.device} · {toolLabel(bookingRow.tool)}</p>{/if}
       </div>
-      {#if !(bookingRow?.pending_mm > 0)}
-        <form method="dialog"><button type="submit">{t('close')}</button></form>
-      {/if}
+      <IconButton label={t('close')} icon="close" onclick={() => bookingDialog.close()} />
     </div>
     {#if writeError}<p role="alert">{writeError}</p>{/if}
     {#if bookingRow?.pending_mm > 0}
@@ -1006,16 +1021,13 @@
           </div>
         </div>
         <div class="actions">
-          {@render favoriteButton(detail)}
+          <IconButton label={t('favoriteSpool') + ' #' + detail.id} icon="star" pressed={favorites.includes(detail.id)}
+            onclick={() => inventory.toggleFavorite(detail.id)} />
           {#if canEdit}
-            <button type="button" class="weight-trigger" aria-label={t('adjustWeight')} title={t('adjustWeight')}
-              disabled={editingSpool || !(detail.initial_weight > 0) || connection !== 'ready'} onclick={adjustWeight}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
-                <rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 11a4 4 0 0 1 8 0m-4 0 2-2" />
-              </svg>
-            </button>
+            <IconButton label={t('adjustWeight')} icon="scale" onclick={adjustWeight}
+              disabled={editingSpool || !(detail.initial_weight > 0) || connection !== 'ready'} />
           {/if}
-          <button type="button" disabled={editingSpool} aria-label={t('close')} onclick={() => details.close()}>✕</button>
+          <IconButton label={t('close')} icon="close" disabled={editingSpool} onclick={() => details.close()} />
         </div>
       </header>
       <div class="detail-weight">
@@ -1090,9 +1102,13 @@
     oncancel={(event) => { if (saving) event.preventDefault(); }}
     onclose={() => { pickerKey = ''; quickDevice = ''; }}>
     {#if pickerRow}
-      <h2 id="spool-picker-title">{t('preflightSpoolFor')} {toolLabel(pickerRow.tool)}</h2>
+      <div class="dialog-heading">
+        <h2 id="spool-picker-title">{t('preflightSpoolFor')} {toolLabel(pickerRow.tool)}</h2>
+        <IconButton label={t('close')} icon="close" disabled={saving} onclick={() => pickerDialog.close()} />
+      </div>
       <p class="muted">{[pickerRow.name || pickerRow.device, currentSpool && currentSpool.filament.name + ' #' + currentSpool.id].filter(Boolean).join(' · ')}</p>
-      <label>{t('preflightSpoolSearch')}<input type="search" bind:this={pickerInput} bind:value={pickerSearch} placeholder={t('preflightSpoolSearchHint')} disabled={saving} /></label>
+      <SpoolSearch {t} bind:input={pickerInput} bind:value={pickerSearch} disabled={saving}
+        showFavorites={pickerLayout.favorites} bind:onlyFavorites={pickerFavorites} />
       <div class="picker-filters">
         {#each [{key:'material', value:pickerMaterial}, {key:'color', value:pickerColor}, {key:'vendor', value:pickerVendor}] as filter (filter.key)}
           <label>{t(filter.key)}
@@ -1103,9 +1119,6 @@
             }} options={[{value:'',label:t('all')}, ...(filterOptions.find((entry) => entry.key === filter.key)?.options ?? [])]} />
           </label>
         {/each}
-        {#if pickerLayout.favorites}
-          <button type="button" disabled={saving} aria-pressed={pickerFavorites} onclick={() => pickerFavorites = !pickerFavorites}>★ {t('favorites')}</button>
-        {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard users to scroll results.) -->
       <div class="picker-results" role="region" aria-label={t('pickerResults')} tabindex="0">
@@ -1132,7 +1145,10 @@
   <dialog class="weight-dialog" bind:this={weightDialog} aria-label={t('adjustWeight')}
     oncancel={(event) => { if (editingSpool) event.preventDefault(); }}>
     <form onsubmit={(event) => { event.preventDefault(); void editInventory(false, true); }}>
-      <h2>{t('adjustWeight')}</h2>
+      <div class="dialog-heading">
+        <h2>{t('adjustWeight')}</h2>
+        <IconButton label={t('close')} icon="close" disabled={editingSpool} onclick={() => { editError = ''; weightDialog.close(); }} />
+      </div>
       {#if detail}
         <p class="weight-subtitle muted">{[detail.filament.vendor?.name, detail.filament.name, '#' + detail.id].filter(Boolean).join(' · ')}</p>
       {/if}
@@ -1213,13 +1229,14 @@
   .printers { display: grid; gap: .95rem; }
   .printer { display: grid; grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr); gap: .9rem; min-width: 0; border: 1px solid var(--border, #777); border-radius: .85rem; padding: .8rem; scroll-snap-align: start; }
   .printer-heading { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
-  .printer-heading { flex-direction: column; justify-content: center; align-items: center; align-self: center; text-align: center; padding: .55rem; }
-  .printer-heading button { width: 100%; }
+  .printer-heading { flex-direction: column; justify-content: center; align-items: center; align-self: stretch; text-align: center; padding: .55rem .55rem 0; }
+  .printer-actions { display:grid; gap:.45rem; width:100%; margin-top:auto; }
   .printer-heading img { object-fit: contain; width: min(100%, 7.5rem); height: 7.5rem; }
   @media (max-width: 640px) {
     .printer { grid-template-columns: minmax(0, 1fr); }
-    .printer-heading { flex-direction: row; text-align: start; }
+    .printer-heading { flex-direction: row; justify-content: flex-start; text-align: start; }
     .printer-heading img { width: 3rem; height: 3rem; }
+    .printer-actions { grid-template-columns:repeat(2,minmax(0,1fr)); }
   }
   article { min-width: 0; padding: .9rem; display: flex; flex-direction: column; gap: .65rem; }
   .muted, footer { color: var(--muted-foreground, inherit); }
@@ -1241,9 +1258,12 @@
   .filters { display: flex; flex-wrap: wrap; gap: .6rem; align-items: end; margin-bottom: .8rem; }
   .filters label { min-width: 7.5rem; max-width: 100%; }
   .filters input { width: min(100%, 17rem); }
+  .inventory-search { display:flex; align-items:center; position:relative; }
+  .inventory-search input { width:100%; padding-inline-end:2.5rem; }
+  .inventory-search .inventory-star { position:absolute; inset-inline-end:.15rem; }
   .desktop-filters { display:contents; }
   .filter-trigger { display:none; }
-  .filter-trigger svg,.weight-trigger svg { width:1.2rem; height:1.2rem; display:block; }
+  .filter-trigger svg { width:1.2rem; height:1.2rem; display:block; }
   .filter-dialog form { display:grid; gap:.7rem; }
   .filter-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.5rem; }
   .filter-actions button { min-height:2.75rem; white-space:normal; overflow-wrap:anywhere; }
@@ -1257,6 +1277,8 @@
     text-decoration:none; border:1px solid var(--border,#777); border-radius:.4rem; }
   .help-links a:hover { border-color:var(--primary,#ef7c45); }
   .help-dialog details { border-top:1px solid var(--border,#777); padding:.75rem 0; }
+  .help-brand { display:flex; gap:.75rem; align-items:center; }
+  .help-brand .spool-art { width:3.1rem; height:3.1rem; padding:.3rem; border-radius:.55rem; background:var(--muted, #7772); }
   .help-dialog summary { cursor:pointer; font-weight:600; }
   .print-state { width:fit-content; color:var(--foreground,inherit); background:var(--muted,transparent);
     border:1px solid var(--primary,#ef7c45); padding:.3rem .6rem; border-radius:.4rem; font-size:.8rem; }
@@ -1266,7 +1288,7 @@
   .card-actions button { width: 100%; }
   .release-button:disabled { opacity: .5; }
   .target-tool { border-color: #ef7c45; box-shadow: inset 0 0 0 1px #ef7c45; }
-  .printer-tools { min-width: 0; }
+  .printer-tools { display:grid; min-width: 0; }
   [aria-expanded="true"] { border-color: var(--ring, #e85d28); }
   .dialog-heading { display: flex; align-items: center; gap: 1rem; }
   .usage-history { margin-block: 1rem; }
@@ -1397,6 +1419,7 @@
   .inventory-table th:nth-child(9) { width:12%; }
   .inventory-table th:nth-child(10) { width:10%; }
   .inventory-table :is(th,td,button) { white-space:normal; overflow-wrap:anywhere; }
+  .inventory-table .assignment-cell button { white-space:nowrap; padding-inline:.4rem; overflow-wrap:normal; }
   .inventory-table :is(th,td) { padding-inline:clamp(.3rem,.75vw,.8rem); }
   .inventory-table .filament-cell { padding:0; }
   .inventory-desktop th:first-child { border-start-start-radius:.7rem; }

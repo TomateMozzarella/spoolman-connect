@@ -1,0 +1,42 @@
+name: Test extension
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: spoolman-ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SPOOLMAN_TEST_POSTGRES_DSN: postgres://postgres:spoolman-ci@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node scripts/setup-sdk.mjs
+      - run: go test -race ./...
+        env:
+          CGO_ENABLED: "1"
+      - run: go vet ./...
+      - run: npm ci --prefix ui
+      - run: node --test ui/filament.test.mjs ui/print.test.mjs ui/read-pages.test.mjs
+      - run: npm run build --prefix ui

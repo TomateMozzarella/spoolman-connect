@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,10 +24,11 @@ import (
 	"github.com/prusa3d/prusa-connect/sdk/wire"
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
 	"github.com/tomatemozzarella/spoolman-connect/internal/backuptransfer"
+	"github.com/tomatemozzarella/spoolman-connect/internal/storage"
 )
 
 const name = "spoolman-connect"
-const version = "0.5.1"
+const version = "0.6.0"
 
 //go:embed openapi.json
 var openAPI []byte
@@ -47,6 +49,9 @@ type permissionService interface {
 }
 
 type module struct {
+	database          *storage.Store
+	databaseGrant     *wirerpc.DatabaseGrant
+	databaseState     *wirerpc.DatabaseState
 	fleet             printerService
 	access            permissionService
 	spool             atomic.Pointer[spoolman]
@@ -76,6 +81,11 @@ func main() {
 }
 
 func run() error {
+	// Leave room for SQLite/native allocations and the OS working set inside the
+	// advertised budget. Honor a lower limit supplied by the operator.
+	if debug.SetMemoryLimit(-1) > 300<<20 {
+		debug.SetMemoryLimit(300 << 20)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	line, err := (wire.Handshake{Protocol: wire.ProtocolMajor, MinMinor: wire.MinMinor, MaxMinor: wire.MaxMinor, Address: wire.StdioAddress}).Line()
@@ -96,7 +106,7 @@ func run() error {
 		return routesapi.Describe(wirerpc.Info{Name: name, Version: version, Contract: wirerpc.Contract,
 			Serves: []wirerpc.Method{wirerpc.MethodConfigure}}, openAPI)
 	}
-	methods[wirerpc.MethodConfigure] = wirerpc.ConfigureGranted(m.configure)
+	methods[wirerpc.MethodConfigure] = wirerpc.ConfigureReporting(m.configureReporting)
 	background, cancelBackground := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	methods[wirerpc.MethodShutdown] = func(context.Context, wirerpc.Call) (any, error) {
@@ -111,6 +121,9 @@ func run() error {
 	err = conn.Serve(ctx)
 	cancelBackground()
 	workers.Wait()
+	if m.database != nil {
+		err = errors.Join(err, m.database.Close())
+	}
 	return err
 }
 
@@ -140,22 +153,69 @@ type printPreferences struct {
 	StatsMode        string `json:"statistics_mode,omitempty"`
 }
 
+func (m *module) configureReporting(ctx context.Context, cfg settings, grants wirerpc.Grants) (wirerpc.Configured, error) {
+	if grants.Database == nil {
+		return wirerpc.Configured{}, errors.New("the module requires its granted database")
+	}
+	if err := m.configure(ctx, cfg, grants); err != nil {
+		return wirerpc.Configured{}, err
+	}
+	m.writes.RLock()
+	defer m.writes.RUnlock()
+	return wirerpc.Configured{Database: m.databaseState}, nil
+}
+
 func (m *module) configure(ctx context.Context, cfg settings, grants wirerpc.Grants) error {
 	m.writes.Lock()
 	defer m.writes.Unlock()
 	if grants.Data == "" {
 		return fmt.Errorf("the module requires its data directory")
 	}
-	active, err := activeDataDirectory(grants.Data)
-	if err != nil {
-		return err
+	active := grants.Data
+	var err error
+	db, report := m.database, m.databaseState
+	opened := false
+	defer func() {
+		if opened {
+			_ = db.Close()
+		}
+	}()
+	if grants.Database != nil {
+		if m.databaseGrant != nil && (*m.databaseGrant != *grants.Database || m.dataDirectory != grants.Data) {
+			return errors.New("restart the extension to change its database grant")
+		}
+		if db == nil {
+			db, report, err = storage.Open(ctx, *grants.Database)
+			if err != nil {
+				return fmt.Errorf("open granted Spoolman Connect database: %w", err)
+			}
+			opened = true
+			if _, err := readMetadataContext(ctx, db, "", importedLegacy); errors.Is(err, os.ErrNotExist) {
+				active, err = activeDataDirectory(grants.Data)
+				if err != nil {
+					return err
+				}
+				if err := importLegacy(ctx, db, grants.Data, active); err != nil {
+					return fmt.Errorf("import legacy Spoolman Connect data: %w", err)
+				}
+			} else if err != nil {
+				return err
+			}
+		} else {
+			active = m.activeData
+		}
+	} else {
+		active, err = activeDataDirectory(grants.Data)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Join(active, "assignments"), 0700); err != nil {
+			return err
+		}
 	}
 	directory := filepath.Join(active, "assignments")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return err
-	}
 	var saved storedPreferences
-	data, err := os.ReadFile(filepath.Join(active, preferencesFile))
+	data, err := readMetadataContext(ctx, db, active, preferencesFile)
 	if err == nil {
 		if err := json.Unmarshal(data, &saved); err != nil {
 			return fmt.Errorf("read Spoolman Connect preferences: %w", err)
@@ -177,6 +237,7 @@ func (m *module) configure(ctx context.Context, cfg settings, grants wirerpc.Gra
 		return err
 	}
 	if s != nil && !s.invalid {
+		s.database = db
 		if err := s.bindEndpoint(ctx, grants.Data); err != nil {
 			if previous := m.spool.Load(); previous != nil && previous.base != s.base {
 				m.spool.Store(nil)
@@ -185,8 +246,10 @@ func (m *module) configure(ctx context.Context, cfg settings, grants wirerpc.Gra
 		}
 	}
 	if m.dataDirectory == "" {
-		if err := cleanupAssignmentFiles(directory); err != nil {
-			logFailure("assignment_cleanup_failed", err, "")
+		if db == nil {
+			if err := cleanupAssignmentFiles(directory); err != nil {
+				logFailure("assignment_cleanup_failed", err, "")
+			}
 		}
 		if err := backuptransfer.Cleanup(grants.Data); err != nil {
 			logFailure("backup_transfer_cleanup_failed", err, "")
@@ -197,6 +260,12 @@ func (m *module) configure(ctx context.Context, cfg settings, grants wirerpc.Gra
 			logFailure("restore_cleanup_failed", err, "")
 		}
 	}
+	m.database, m.databaseState = db, report
+	if grants.Database != nil {
+		grant := *grants.Database
+		m.databaseGrant = &grant
+	}
+	opened = false
 	m.dataDirectory, m.activeData, m.preferenceVersion = grants.Data, active, saved.Version
 	m.publishSettings(cfg, s, policy)
 	return nil

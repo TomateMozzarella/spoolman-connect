@@ -83,7 +83,7 @@ func TestCompletedBookingKeepsBothSpoolsAndSeparatePrints(t *testing.T) {
 	} {
 		a.Pending, a.PendingSpool = usage.mm, usage.id
 		a.PendingPrint = openUsage{Job: usage.job, Name: "case.gcode"}
-		a = a.recordBooking("confirmed", 0)
+		a = a.RecordBooking("confirmed", 0, time.Now())
 	}
 	if len(a.History) != 3 || a.History[0].MM != 70 || a.History[1].MM != 42 ||
 		a.History[1].SpoolID != 7 || a.History[2].Job != "job/2" || a.History[2].MM != 25 {

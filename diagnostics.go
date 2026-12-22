@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lib/pq"
 	"io"
 	"log"
+	"modernc.org/sqlite"
 	"net"
 	"os"
 
@@ -30,6 +34,8 @@ func failureReason(err error) string {
 	var shape *json.UnmarshalTypeError
 	var file *os.PathError
 	var link *os.LinkError
+	var pg *pq.Error
+	var sqliteErr *sqlite.Error
 	switch {
 	case errors.As(err, &upstream):
 		return fmt.Sprintf("reason=upstream_http status=%d", upstream.Status)
@@ -49,6 +55,14 @@ func failureReason(err error) string {
 		return fmt.Sprintf("reason=network operation=%q", network.Op)
 	case errors.As(err, &syntax), errors.As(err, &shape):
 		return "reason=invalid_json"
+	case errors.Is(err, sql.ErrNoRows):
+		return "reason=database_record_missing"
+	case errors.Is(err, sql.ErrConnDone), errors.Is(err, sql.ErrTxDone):
+		return "reason=database_connection"
+	case errors.As(err, &pg):
+		return fmt.Sprintf("reason=postgresql code=%s", pg.Code)
+	case errors.As(err, &sqliteErr):
+		return fmt.Sprintf("reason=sqlite code=%d", sqliteErr.Code())
 	case errors.Is(err, os.ErrPermission):
 		return "reason=permission_denied"
 	case errors.Is(err, os.ErrNotExist):
