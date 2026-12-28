@@ -737,14 +737,11 @@
             <h4>{row.tool ? toolLabel(row.tool) : t('noTools')}</h4>
           </div>
           <div class="spool-face">
-            {@render spoolArt(selected ? color(selected) : 'var(--border, #888)')}
-            <strong class="spool-title" title={selected?.filament.name}>
-              {#if selected?.filament.name}
-                <span class="spool-name">{selected.filament.name}</span><span class="spool-number">{` · ${row.spool_id}`}</span>
-              {:else}
-                {row.spool_id || t('unassigned')}
-              {/if}
-            </strong>
+            <div class="spool-art-row">
+              {@render spoolArt(selected ? color(selected) : 'var(--border, #888)')}
+              {#if row.spool_id}<span class="spool-number">#{row.spool_id}</span>{/if}
+            </div>
+            <strong>{selected?.filament.name || (row.spool_id ? '—' : t('unassigned'))}</strong>
             <span class="muted">{selected ? [selected.filament.vendor?.name, selected.filament.material].filter(Boolean).join(' · ') || '—' : '—'}</span>
             <div class="tool-weight">{@render fillLevel(selected)}</div>
             {#if row.tag_full_weight > 0}
@@ -1424,9 +1421,11 @@
   .spool-face { display: grid; justify-items: center; text-align: center; grid-template-rows: 5rem repeat(3, minmax(1.4rem, auto)); gap: .18rem; min-width: 0; }
   .spool-face > :is(strong, .muted) { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tracking { font-size: .8rem; padding: .35rem .55rem; border-radius: .25rem; background: var(--muted, transparent); margin: auto 0 0; }
-  .spool-face > .spool-title { display: flex; justify-content: center; }
-  .spool-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .spool-number { flex: none; white-space: pre; }
+  /* Equal side columns center the spool; the left one gives way when a long ID needs more room. */
+  .spool-art-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center;
+    column-gap: .3rem; justify-self: stretch; }
+  .spool-art-row > .spool-art { grid-column: 2; }
+  .spool-number { justify-self: start; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
   .tool-weight { width:100%; min-height:2.45rem; margin-bottom:.55rem; }
   .empty-tool .tool-weight { visibility:hidden; }
   .tool-action-row { display:flex; gap:.3rem; align-items:center; }
