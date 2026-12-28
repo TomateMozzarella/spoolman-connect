@@ -1,4 +1,6 @@
 import Page from './page.js';
+import JobUsage from './job-usage.js';
+import { createJobReader } from './job-usage-data.js';
 import Preflight from './preflight.js';
 import PrinterCard from './printer-card.js';
 import PrintConfirmation from './print-confirmation.js';
@@ -11,6 +13,13 @@ import { parsePrinterFileRef } from '@prusa/connect-ui/slots';
 
 export default function register(host) {
   const inventory = createInventory(host);
+  const readJob = createJobReader(host);
+  host.register.jobColumn?.('job-filament', (anchor, props) => JobUsage(anchor, {
+    host, inventory, readJob, compact: true, get jobId() { return props.jobId; },
+  }));
+  host.register.jobSection?.('job-filament', (anchor, props) => JobUsage(anchor, {
+    host, inventory, readJob, get jobId() { return props.jobId; },
+  }));
   const warned = new Set();
   const unsubscribe = inventory.subscribe(({ rows, loading, positionsError, connection }) => {
     if (loading || positionsError || connection !== 'ready') return;

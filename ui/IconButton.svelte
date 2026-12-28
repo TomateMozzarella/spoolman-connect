@@ -9,7 +9,7 @@
     {:else if icon === 'star'}
       <path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-.9Z" />
     {:else if icon === 'scale'}
-      <rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8 11a4 4 0 0 1 8 0m-4 0 2-2" />
+      <path d="M12 3v17m-5 1h10M4 7l8-2 8 2M4 7l-3 7h6L4 7Zm16 0-3 7h6l-3-7ZM1 14a3 3 0 0 0 6 0m10 0a3 3 0 0 0 6 0" />
     {/if}
   </svg>
 </button>

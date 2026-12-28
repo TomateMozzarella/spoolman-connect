@@ -13,7 +13,7 @@
   </span>
   <div class="identity">
     <small>{label}</small>
-    <div><strong>{spool?.filament?.name || (id ? '—' : t('unassigned'))}</strong>{#if id} <span>#{id}</span>{/if}</div>
+    <div><strong>{spool?.filament?.name || (id ? '—' : t('unassigned'))}</strong>{#if id} <span>{id}</span>{/if}</div>
     {#if spool?.filament}
       <small>{[spool.filament.vendor?.name, spool.filament.material, hex && t('color_' + colourGroup(hex))].filter(Boolean).join(' · ')}</small>
     {/if}

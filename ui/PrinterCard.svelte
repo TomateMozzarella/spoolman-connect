@@ -26,7 +26,7 @@
   <ul class:compact={rows.length > 1} aria-label={t('loadedSpools')}>
     {#each visible as row (row.tool)}
       {@const spool = spools.get(row.spool_id)}
-      {@const name = row.spool_id ? spool?.filament.name || `#${row.spool_id}` : t('unassigned')}
+      {@const name = row.spool_id ? spool?.filament.name || `${row.spool_id}` : t('unassigned')}
       {@const label = `${toolLabel(t, row.tool)} · ${name}`}
       <li>
         <a href={href(row.tool)} title={label} aria-label={label} style:--material-colour={spoolColor(spool)}>

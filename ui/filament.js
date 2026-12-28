@@ -3,6 +3,13 @@ export function toolLabel(t, id) {
   return [`${t('tool')} ${head}`, ...slots.map((slot) => `${t('slot')} ${slot}`)].join(' · ');
 }
 
+export function filamentMass(mm, profile) {
+  const diameter = profile?.diameter;
+  const density = profile?.density;
+  if (!Number.isFinite(diameter) || diameter <= 0 || !Number.isFinite(density) || density <= 0) return 0;
+  return Math.PI * (diameter / 2) ** 2 * density * mm / 1000;
+}
+
 export function filamentNeeds(print) {
   const filaments = print?.filaments ?? [];
   const needed = filaments.filter((item) => item.used === true ||

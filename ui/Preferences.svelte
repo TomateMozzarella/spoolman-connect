@@ -1,4 +1,5 @@
 <script>
+  import TabStrip from './tab-strip.js';
   import SelectMenu from './select-menu.js';
   import { onMount, tick } from 'svelte';
   import ConfirmAction from './confirm-action.js';
@@ -24,6 +25,10 @@
   let backupFile = $state('');
   let backupStatus = $state('');
   let exportStatus = $state('');
+  let exportStarted = $state(false);
+  let restoreComplete = $state(false);
+  let backupAction = $state('');
+  let backupProgress = $state();
   let filePicker = $state();
   let disabled = $derived(!saved || busy);
   let section = $state('preferencesAppearance');
@@ -108,18 +113,22 @@
     if (busy) return;
     busy = true;
     exportStatus = '';
+    exportStarted = false;
+    backupAction = 'export';
+    backupProgress = undefined;
     try {
-      const archive = await inventory.downloadBackup();
+      const archive = await inventory.downloadBackup((value) => backupProgress = value < 1 ? value : undefined);
       const stream = archive.stream().pipeThrough(new DecompressionStream('gzip'));
       const url = URL.createObjectURL(new Blob([await new Response(stream).arrayBuffer()], {type:'application/json'}));
       const link = document.createElement('a');
       link.href = url;
       link.download = `spoolman-connect-${new Date().toISOString().slice(0,10)}.json`;
       link.click();
+      exportStarted = true;
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
       exportStatus = backupError(error);
-    } finally { busy = false; }
+    } finally { busy = false; backupAction = ''; }
   }
 
   async function chooseBackup(event) {
@@ -130,20 +139,23 @@
     backupSource = null;
     backupFile = file.name;
     backupStatus = '';
+    restoreComplete = false;
     if (file.size > 64 * 1024 * 1024) {
       backupStatus = t('backupTooLarge');
       return;
     }
     busy = true;
+    backupAction = 'import';
+    backupProgress = undefined;
     try {
       const stream = file.stream().pipeThrough(new CompressionStream('gzip'));
       const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-      const source = await inventory.uploadBackup(bytes);
+      const source = await inventory.uploadBackup(bytes, (value) => backupProgress = value < 1 ? value : undefined);
       backupPreview = await inventory.backup('preview', source);
       backupSource = source;
     } catch (error) {
       backupStatus = backupError(error);
-    } finally { busy = false; }
+    } finally { busy = false; backupAction = ''; }
   }
 
   function clearBackup() {
@@ -156,27 +168,41 @@
     if (busy || !backupPreview || !backupSource) return;
     busy = true;
     backupStatus = '';
+    restoreComplete = false;
     try {
       if (!await confirmation.ask(t('backupConfirm'))) return;
+      backupAction = 'restore';
+      backupProgress = undefined;
       await inventory.backup('restore', {...backupSource, token:backupPreview.token});
       clearBackup();
       await load();
-      backupStatus = t('backupRestored');
+      restoreComplete = true;
     } catch (error) {
       backupStatus = backupError(error);
       if (['spoolman-connect/BACKUP_CHANGED','spoolman-connect/BACKUP_TRANSFER'].includes(error.code)) backupPreview = null;
-    } finally { busy = false; }
+    } finally { busy = false; backupAction = ''; }
   }
 </script>
+
+{#snippet backupResult(message, success)}
+  {#if message}
+    <p role="status" class:backup-success={success}>
+      {#if success}
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="m5 12 4 4L19 6" pathLength="1" />
+        </svg>
+      {/if}
+      {message}
+    </p>
+  {/if}
+{/snippet}
 
 <ConfirmAction {host} bind:this={confirmation} />
 <form class="preferences" onsubmit={apply}>
   {#if !forbidden}
-    <nav class="settings-sections" aria-label={t('view_settings')}>
-      {#each sections as item (item)}
-        <button type="button" aria-pressed={section === item} onclick={() => selectSection(item)}>{t(item)}</button>
-      {/each}
-    </nav>
+    <TabStrip label={t('view_settings')} selected={section} onchange={selectSection}
+      items={sections.map((id) => ({id, label:t(id)}))} />
   {/if}
   <div class="settings-content" bind:this={settingsContent}>
     {#if inventory.personal.error}<p role="alert">{t('personalSettingsFailed')}</p>{/if}
@@ -252,9 +278,10 @@
           <strong>{t('backupManualTitle')}</strong>
           <p>{t('backupManualHelp')}</p>
         </div>
-        <button type="button" class="primary" onclick={exportData}>{t('backupExport')}</button>
+        <button type="button" class="primary" onclick={exportData} aria-busy={backupAction === 'export'}>{t(backupAction === 'export' ? 'backupExporting' : 'backupExport')}</button>
       </div>
-      {#if exportStatus}<p role="status">{exportStatus}</p>{/if}
+      {#if backupAction === 'export'}<progress max={1} value={backupProgress} aria-label={t('backupExporting')}></progress>{/if}
+      {@render backupResult(exportStarted ? t('backupDownloadStarted') : exportStatus, exportStarted)}
     </div>
     <div class="backup-block">
       <div class="backup-row">
@@ -262,7 +289,7 @@
           <strong>{t('backupRestoreTitle')}</strong>
           <p>{t('backupRestoreHelp')}</p>
         </div>
-        <button type="button" onclick={() => filePicker?.click()}>{t('backupImport')}</button>
+        <button type="button" onclick={() => filePicker?.click()} aria-busy={backupAction === 'import'}>{t(backupAction === 'import' ? 'backupImporting' : 'backupImport')}</button>
         <input type="file" hidden bind:this={filePicker} accept=".json,application/json" onchange={chooseBackup} />
       </div>
       {#if backupPreview}
@@ -276,11 +303,14 @@
           </dl>
           <div class="backup-actions">
             <button type="button" onclick={clearBackup}>{t('cancel')}</button>
-            <button type="button" class="primary" onclick={restore}>{t('backupRestore')}</button>
+            <button type="button" class="primary" onclick={restore} aria-busy={backupAction === 'restore'}>{t(backupAction === 'restore' ? 'backupRestoring' : 'backupRestore')}</button>
           </div>
         </div>
       {/if}
-      {#if backupStatus}<p role="status">{backupStatus}</p>{/if}
+      {#if backupAction === 'import' || backupAction === 'restore'}
+        <progress max={1} value={backupProgress} aria-label={t(backupAction === 'import' ? 'backupImporting' : 'backupRestoring')}></progress>
+      {/if}
+      {@render backupResult(restoreComplete ? t('backupRestored') : backupStatus, restoreComplete)}
     </div>
     <div class="backup-block">
       <label class="toggle"><input type="checkbox" role="switch" bind:checked={form.backup_enabled} /> {t('backupAutomatic')}</label>
@@ -305,11 +335,6 @@
   .preferences { display:flex; flex-direction:column; min-height:0; gap:1.15rem; padding-top:.3rem; }
   .settings-content { display:grid; align-content:start; align-items:start; gap:1.55rem; min-height:0;
     overflow:auto; scrollbar-width:none; padding-bottom:1rem; }
-  .settings-sections { flex-shrink:0; scrollbar-width:none; }
-  .settings-sections { display:flex; gap:.3rem .9rem; overflow-x:auto; border-bottom:1px solid var(--border,#777); }
-  .settings-sections button { flex:none; white-space:nowrap; border:0; border-radius:0; background:transparent;
-    border-bottom:2px solid transparent; }
-  .settings-sections button[aria-pressed='true'] { border-color:#ef7c45; }
   .section-hidden { display:none !important; }
   .backup-block { display:grid; gap:.7rem; }
   .backup-block + .backup-block { border-top:1px solid var(--border,#777); padding-top:.85rem; }
@@ -339,6 +364,27 @@
   input[role='switch']:checked { background:#f47e45; border-color:#f47e45; }
   input[role='switch']:checked::before { inset-inline-start:1.05rem; background:#211008; }
   input[role='switch']:focus-visible { outline:2px solid #f47e45; outline-offset:3px; }
+  @media (prefers-reduced-motion:no-preference) {
+    input[role='switch'] { transition:background .16s ease, border-color .16s ease; }
+    input[role='switch']::before { transition:inset-inline-start .18s ease, scale .14s ease; }
+    input[role='switch']:active::before { scale:1.2 .88; }
+  }
+  .backup-block progress { display:block; appearance:none; width:100%; height:.45rem; border:0;
+    background:var(--muted,#8883); border-radius:1rem; overflow:hidden; }
+  .backup-block progress::-webkit-progress-bar { background:transparent; }
+  .backup-block progress::-webkit-progress-value { background:var(--primary,#ef7c45); border-radius:1rem; }
+  .backup-block progress::-moz-progress-bar { background:var(--primary,#ef7c45); border-radius:1rem; }
+  .backup-block progress:indeterminate { background:linear-gradient(90deg,transparent 34%,var(--primary,#ef7c45) 34% 66%,transparent 66%) center / 100% 100% no-repeat var(--muted,#8883); }
+  @media (prefers-reduced-motion:no-preference) {
+    .backup-block progress:indeterminate { animation:backup-progress 1.25s ease-in-out infinite alternate; }
+  }
+  .backup-success { display:flex; align-items:center; gap:.4rem; }
+  .backup-success svg { flex:none; color:var(--success-text,#65b895); }
+  @media (prefers-reduced-motion:no-preference) {
+    .backup-success path { stroke-dasharray:1; animation:backup-check .46s ease-out both; }
+  }
+  @keyframes backup-check { from { stroke-dashoffset:1; } to { stroke-dashoffset:0; } }
+  @keyframes backup-progress { from { background-position: -12rem center; } to { background-position: 12rem center; } }
   input[role='switch']:disabled { opacity:.5; cursor:default; }
   summary { cursor:pointer; width:fit-content; padding:.25rem 0; }
   p { margin:0; opacity:.8; }

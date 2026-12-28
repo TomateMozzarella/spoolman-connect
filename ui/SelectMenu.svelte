@@ -11,6 +11,7 @@
   let opened = $state(false);
   let active = $state(-1);
   let search = '';
+  let keyboard = $state(false);
   let lastKey = 0;
   let selected = $derived(options.findIndex((option) => option.value === value));
   let longestLabel = $derived(fit
@@ -20,6 +21,7 @@
 
   function close() {
     opened = false;
+    keyboard = false;
     search = '';
     lastKey = 0;
   }
@@ -101,6 +103,7 @@
         if (!opened) show();
         typeAhead(key);
     }
+    if (opened) keyboard = true;
     event.preventDefault();
   }
 
@@ -136,6 +139,7 @@
       const desired = Math.min(288, menu.scrollHeight + 2);
       const up = below < desired && above > below;
       menu.style.maxHeight = Math.min(288, up ? above : below) + 'px';
+      menu.style.transformOrigin = up ? 'center bottom' : 'center top';
       menu.style.left = rect.left + 'px';
       menu.style.top = (up ? rect.top - gap - menu.offsetHeight : rect.bottom + gap) + 'px';
     }
@@ -149,12 +153,18 @@
     }
 
     place();
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const from = menu.style.transformOrigin.endsWith('bottom') ? 4 : -4;
+    const animation = !motion.matches && menu.animate(
+      [{opacity:0,transform:`translateY(${from}px) scaleY(.95)`},{opacity:1,transform:'none'}],
+      {duration:150,easing:'cubic-bezier(.2,.8,.2,1)'});
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('scroll', scroll, true);
     window.addEventListener('resize', place);
     const resize = new ResizeObserver(place);
     resize.observe(trigger);
     return () => {
+      animation?.cancel?.();
       resize.disconnect();
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('scroll', scroll, true);
@@ -191,7 +201,7 @@
   <div class="items" bind:this={menu} popover="manual" role="listbox" aria-label={label} {id}>
     {#each options as option, index (option.value)}
       <button type="button" role="option" tabindex="-1" aria-selected={value === option.value}
-        id={id + '-' + index} class:highlight={index === active} disabled={option.disabled}
+        id={id + '-' + index} class:highlight={keyboard && index === active} disabled={option.disabled}
         onmousedown={(event) => event.preventDefault()} onclick={() => pick(index)}>
         <span>{option.label}</span>
         {#if value === option.value}
@@ -225,15 +235,16 @@
   .items { position:fixed; z-index:10150; inset:auto; box-sizing:border-box; margin:0; padding:.3rem; overflow-y:auto;
     overscroll-behavior:contain; scrollbar-width:none; color:var(--foreground,CanvasText);
     background:var(--popover,var(--card,var(--surface,Canvas))); border:1px solid var(--border,#777);
-    border-radius:.55rem; box-shadow:0 14px 34px rgba(0,0,0,.45); }
-  .items button { display:flex; align-items:center; justify-content:space-between; gap:.25rem; width:100%; min-height:2rem;
-    padding:.3rem .35rem; border:0; border-radius:.3rem; color:inherit; background:transparent; font:inherit;
+    border-radius:.65rem; box-shadow:0 14px 34px rgba(0,0,0,.45); }
+  .items button { display:flex; align-items:center; justify-content:space-between; gap:.25rem; width:100%; min-height:2.15rem;
+    padding:.36rem .55rem; border:0; border-radius:.4rem; color:inherit; background:transparent; font:inherit;
     text-align:start; overflow-wrap:anywhere; cursor:pointer; }
+  .items button + button { margin-top:2px; }
   .items button span { min-width:0; }
   .items button:disabled { opacity:.55; cursor:default; }
-  .items button[aria-selected=true] { background:color-mix(in srgb,var(--primary,#ef7c45) 16%,transparent); }
-  .items button:enabled:not([aria-selected=true]):is(:hover,.highlight) { background:color-mix(in srgb,var(--popover,var(--card,Canvas)) 88%,var(--foreground,CanvasText)); }
+  .items button[aria-selected=true] { background:color-mix(in srgb,var(--primary,#ef7c45) 21%,transparent); }
+  .items button:enabled:not([aria-selected=true]):hover { background:color-mix(in srgb,var(--popover,var(--card,Canvas)) 88%,var(--foreground,CanvasText)); }
   .items button { box-shadow:none; outline:none; }
-  .items button:focus-visible { outline:2px solid var(--primary,#ef7c45); outline-offset:-2px; }
+  .items button.highlight, .items button:focus-visible { outline:2px solid var(--primary,#ef7c45); outline-offset:-2px; }
   .items button svg { color:var(--primary,#ef7c45); }
 </style>

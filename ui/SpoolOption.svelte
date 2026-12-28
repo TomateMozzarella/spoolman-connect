@@ -6,7 +6,7 @@
 
 <button type="button" aria-pressed={selected} {disabled} {onclick}>
   <span class="swatch" style:background={hexColour(spool.filament.color_hex) || 'transparent'} aria-hidden="true"></span>
-  <span class="label"><strong>{spool.filament.name} · <span class="spool-number">#{spool.id}{#if favorite}<span class="favorite-mark" aria-hidden="true">★</span>{/if}</span></strong>
+  <span class="label"><strong>{spool.filament.name} · <span class="spool-number">{spool.id}{#if favorite}<span class="favorite-mark" aria-hidden="true">★</span>{/if}</span></strong>
     <small>{[spool.filament.vendor?.name, spool.filament.material, spool.location].filter(Boolean).join(' · ') || '—'}</small>
   </span>
   <span class="mass">{Number.isFinite(spool.remaining_weight) ? mass.format(spool.remaining_weight) + ' g' : '—'}</span>

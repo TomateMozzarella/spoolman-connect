@@ -14,6 +14,6 @@
 
 <style>
   .search { display:flex; align-items:center; min-width:0; gap:.2rem; }
-  input { flex:1; min-width:0; width:100%; min-height:2.5rem; padding:.45rem .65rem;
+  input { display:block; box-sizing:border-box; flex:1 1 0; min-width:0; width:auto; height:2.5rem; padding:.45rem .65rem;
     color:inherit; font:inherit; border:1px solid var(--border,#888); border-radius:.5rem; background:var(--surface,Canvas); }
 </style>

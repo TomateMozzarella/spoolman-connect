@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/accessapi"
+	"github.com/prusa3d/prusa-connect/sdk/connectorapi"
+	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/routesapi"
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
 )
@@ -173,5 +175,41 @@ func TestSlowArchiveDoesNotBlockAnotherSpool(t *testing.T) {
 	release()
 	if err := <-archiveDone; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPositionsExposeActualAndNominalTagWeight(t *testing.T) {
+	state := func(actual, nominal string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{
+			"/tools/0/odometer_e":                                json.RawMessage("50"),
+			"/tools/0/" + connectorapi.MaterialFullWeight:        json.RawMessage(actual),
+			"/tools/0/" + connectorapi.MaterialNominalFullWeight: json.RawMessage(nominal),
+		}
+	}
+	m := &module{fleet: testPrinterService{printers: []deviceapi.Device{
+		{ID: "nominal", State: state("null", "750")},
+		{ID: "actual", State: state("720", "750")},
+		{ID: "invalid", State: state("0", "-1")},
+	}}}
+	response := serveViewer(t, m, "/positions")
+	var items []position
+	if response.Status != 200 || json.Unmarshal(response.Body, &items) != nil || len(items) != 3 {
+		t.Fatalf("unexpected response: %s", response.Body)
+	}
+	for _, row := range items {
+		switch row.Device {
+		case "nominal":
+			if row.TagFullWeight == nil || *row.TagFullWeight != 750 || !row.TagNominal {
+				t.Fatalf("nominal: %+v", row)
+			}
+		case "actual":
+			if row.TagFullWeight == nil || *row.TagFullWeight != 720 || row.TagNominal {
+				t.Fatalf("actual: %+v", row)
+			}
+		case "invalid":
+			if row.TagFullWeight != nil || row.TagNominal {
+				t.Fatalf("invalid weight: %+v", row)
+			}
+		}
 	}
 }

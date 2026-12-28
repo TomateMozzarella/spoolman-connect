@@ -149,8 +149,13 @@
               <span>{t('estimatedRemaining')} <strong>{result.status === 'preflightEnough' && result.total !== null ? '≈ ' + grams(result.available - result.total) : '—'}</strong></span>
             </div>
             {#if result.item.material || hexColour(result.item.colour)}
-              <div class="muted">{t('slicerRequirement')}: {result.item.material || '—'}
-                {#if hexColour(result.item.colour)} · {@render swatch(result.item.colour)} {t('color_' + colourGroup(result.item.colour))}{/if}
+              <div class="muted">{t('slicerRequirement')}:
+                {#if hexColour(result.item.colour)}
+                  {@render swatch(result.item.colour)} {t('color_' + colourGroup(result.item.colour))}
+                  {#if result.item.material} · {result.item.material}{/if}
+                {:else}
+                  {result.item.material}
+                {/if}
               </div>
             {/if}
             {#if result.total !== null && result.required !== null && result.total !== result.required}
@@ -215,10 +220,10 @@
   .badge { display:inline-grid; place-items:center; border-radius:.35rem; padding:.3rem .6rem; font-size:inherit; font-weight:650; background:#358b6333; }
   .badge.review { background: #da96293b; }
   .issues { margin-top: .25rem; border-inline-start: 2px solid #c28b42; padding-inline-start: .4rem; }
-  .picker { border-block-start: 1px solid var(--border, #888); margin-top: .5rem; padding-top: .5rem; }
+  .picker { display:grid; gap:.55rem; min-width:0; border-block-start:1px solid var(--border,#888); margin-top:.5rem; padding-top:.55rem; }
   .tool-choices { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
   .tool-choices :is(.badge,button) { box-sizing:border-box; height:2rem; line-height:1.2; font-size:.82rem; }
-  .spool-results { display:grid; align-content:start; gap:.3rem; height:clamp(7rem,25dvh,12rem); overflow:auto; scrollbar-width:none; padding:.15rem; margin:.45rem 0; }
+  .spool-results { display:grid; align-content:start; gap:.3rem; height:clamp(7rem,25dvh,12rem); overflow:auto; scrollbar-width:none; padding:.15rem; margin:0; }
   .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:.45rem; }
   .swatch { display: inline-block; vertical-align: -.1em; width: .8em; height: .8em; border: 1px solid var(--border, #888); border-radius: 50%; }
   button { color: inherit; background: var(--surface, Canvas); border: 1px solid var(--border, #888);

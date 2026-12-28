@@ -38,5 +38,5 @@ jobs:
           CGO_ENABLED: "1"
       - run: go vet ./...
       - run: npm ci --prefix ui
-      - run: node --test ui/filament.test.mjs ui/print.test.mjs ui/read-pages.test.mjs
+      - run: node --test ui/filament.test.mjs ui/print.test.mjs ui/read-pages.test.mjs ui/job-usage.test.mjs
       - run: npm run build --prefix ui

@@ -10,6 +10,7 @@ import (
 	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
 	"log"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -23,6 +24,8 @@ import (
 )
 
 type position struct {
+	TagFullWeight       *float64             `json:"tag_full_weight,omitempty"`
+	TagNominal          bool                 `json:"tag_nominal,omitempty"`
 	Device              string               `json:"device"`
 	Name                string               `json:"name"`
 	Model               string               `json:"model,omitempty"`
@@ -280,6 +283,13 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 		for _, t := range tools {
 			row := position{Device: d.ID, Name: d.Name, Model: d.Model, Tool: string(t.ID), Connected: d.Connected, Printing: printing, Paused: paused, HasOdometer: readingFor(t) != nil}
 			row.GCodeTools = gcodeTools(tree, t.ID)
+			if reported := t.Reported; reported != nil {
+				row.TagFullWeight = positiveWeight(reported.FullWeight)
+				if row.TagFullWeight == nil {
+					row.TagFullWeight = positiveWeight(reported.NominalFullWeight)
+					row.TagNominal = row.TagFullWeight != nil
+				}
+			}
 			if s != nil && !s.invalid {
 				a, err := s.loadParts(r.Context(), assignmentKey(s, d.ID, row.Tool), true, false)
 				if err != nil {
@@ -333,6 +343,13 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	})
+}
+
+func positiveWeight(weight *float64) *float64 {
+	if weight == nil || *weight <= 0 || math.IsNaN(*weight) || math.IsInf(*weight, 0) {
+		return nil
+	}
+	return weight
 }
 
 func gcodeTools(tree connectorapi.ToolTree, tool connectorapi.ToolID) []int {

@@ -5,7 +5,7 @@ const dir = new URL('./dist/ui/', import.meta.url);
 await mkdir(dir, { recursive: true });
 await cp(new URL('../module.yaml', import.meta.url), new URL('../module.yaml', dir));
 await rm(new URL('PRUSA-CONNECT-LICENSE', dir), { force: true });
-for (const [source, output] of [['IconButton.svelte', 'icon-button.js'], ['SpoolSearch.svelte', 'spool-search.js'], ['SelectMenu.svelte', 'select-menu.js'], ['SpoolFilters.svelte', 'spool-filters.js'], ['SpoolOption.svelte', 'spool-option.js'], ['SpoolSummary.svelte', 'spool-summary.js'], ['Page.svelte', 'page.js'], ['Preflight.svelte', 'preflight.js'], ['PrinterCard.svelte', 'printer-card.js'], ['PrintConfirmation.svelte', 'print-confirmation.js'], ['UsageStatistics.svelte', 'usage-statistics.js'], ['LogSettings.svelte', 'log-settings.js'], ['Preferences.svelte', 'preferences.js'], ['ConfirmAction.svelte', 'confirm-action.js']]) {
+for (const [source, output] of [['ActionInfo.svelte', 'action-info.js'], ['JobUsage.svelte', 'job-usage.js'], ['TabStrip.svelte', 'tab-strip.js'], ['IconButton.svelte', 'icon-button.js'], ['SpoolSearch.svelte', 'spool-search.js'], ['SelectMenu.svelte', 'select-menu.js'], ['SpoolFilters.svelte', 'spool-filters.js'], ['SpoolOption.svelte', 'spool-option.js'], ['SpoolSummary.svelte', 'spool-summary.js'], ['SpoolIcon.svelte', 'spool-icon.js'], ['Page.svelte', 'page.js'], ['Preflight.svelte', 'preflight.js'], ['PrinterCard.svelte', 'printer-card.js'], ['PrintConfirmation.svelte', 'print-confirmation.js'], ['UsageStatistics.svelte', 'usage-statistics.js'], ['LogSettings.svelte', 'log-settings.js'], ['Preferences.svelte', 'preferences.js'], ['ConfirmAction.svelte', 'confirm-action.js']]) {
   const component = new URL(`./${source}`, import.meta.url);
   const { js, warnings } = compile(await readFile(component, 'utf8'), {
     filename: source, css: 'injected', generate: 'client',
@@ -14,6 +14,7 @@ for (const [source, output] of [['IconButton.svelte', 'icon-button.js'], ['Spool
   await writeFile(new URL(output, dir), js.code);
 }
 await cp(new URL('./filament.js', import.meta.url), new URL('filament.js', dir));
+for (const name of ['job-usage-data.js', 'booking-groups.js']) await cp(new URL(name, import.meta.url), new URL(name, dir));
 await cp(new URL('./index.js', import.meta.url), new URL('index.js', dir));
 const personal = compileModule(await readFile(new URL('./personal-settings.svelte.js',import.meta.url),'utf8'),{filename:'personal-settings.svelte.js',generate:'client'});
 if(personal.warnings.length) throw new Error(personal.warnings.map(w=>w.message).join('\n'));

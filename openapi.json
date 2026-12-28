@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Spoolman",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "description": "Inventory, tool assignments and consumption reconciliation."
   },
   "paths": {
@@ -366,6 +366,8 @@
           "device": {"type": "string"}, "name": {"type": "string"}, "model": {"type": "string"},
           "tool": {"type": "string"}, "connected": {"type": "boolean"}, "printing": {"type": "boolean", "description": "A print is active, including when paused."},
           "paused": {"type": "boolean"}, "switch_needs_pause": {"type": "boolean"}, "has_odometer": {"type": "boolean"},
+          "tag_full_weight": {"type": "number", "exclusiveMinimum": 0, "description": "Reported OpenPrintTag filament weight in a full spool, in grams."},
+          "tag_nominal": {"type": "boolean", "description": "The reported weight is nominal."},
           "gcode_tools": {"type": "array", "items": {"type": "integer", "minimum": 0}},
           "spool_id": {"type": "integer", "minimum": 0}, "pending_spool_id": {"type": "integer", "minimum": 0},
           "pending_mm": {"type": "number", "minimum": 0}, "unassigned_mm": {"type": "number", "minimum": 0},

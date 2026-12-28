@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0
+
+### Features
+
+- Show recorded spool usage in the Jobs table and per-tool booking details on a job's page.
+- Display the OpenPrintTag full filament weight reported by a printer, using the nominal value when the actual value is absent.
+- Refine dropdowns, tab indicators and switches. Show loading placeholders on the first dashboard load and transfer progress during backups.
+- Use a clearer scale icon in spool details.
+- Show the spool name and open spool details directly from booking history. Browse the spool's retained bookings in a dedicated tab, with grouped usage outside a print and access to each individual booking.
+- Open individual bookings directly from the grouped usage title. Show a color-matched spool icon with a tooltip in the Jobs table, job details, and individual booking dialog.
+- Match early open and pending bookings to their job, and show pending usage in grams when the spool profile is known.
+- Keep the spool dialog the same size across its details and history tabs. Refine Storage picker controls and loading and backup progress states.
+- Display spool IDs without a hash prefix across the extension.
+- Highlight a newly available version with a brief badge animation. Draw a checkmark when a backup download starts or a restore succeeds. Respect the reduced-motion preference.
+
+### Fixes
+
+- Label measured spool usage outside a print correctly. Collapse adjacent entries for the same printer, tool, spool and booking status into a total with expandable details.
+- Keep assignment buttons on one line and open the pause explanation in a popover without resizing the inventory row.
+- Show the slicer color before the material in the filament check. Align grouped booking titles and dates in spool history.
+
 ## 0.6.0
 
 ### Features

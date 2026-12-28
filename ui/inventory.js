@@ -1,3 +1,4 @@
+import { indexJobUsage } from './job-usage-data.js';
 import { createPersonalSettings } from './personal-settings.js';
 import { defaultPickerLayout } from './filament.js';
 import { collectReadPages, mergePosition, mergeUsage } from './read-pages.js';
@@ -7,6 +8,15 @@ const backupChunkSize = 512 * 1024;
 export function createInventory(host) {
   const personal=createPersonalSettings(host);
   let snapshot = { rows: [], spools: [], loading: true, connection: '', positionsError: false, upstream: false, usageUnit: 'g', statisticsMode: '' };
+  let indexedRows;
+  let jobIndex;
+  function readJobIndex(rows) {
+    if (indexedRows !== rows) {
+      indexedRows = rows;
+      jobIndex = indexJobUsage(rows);
+    }
+    return jobIndex;
+  }
   const favoriteKey = 'favorites';
   function readFavorites() {
     try {
@@ -273,7 +283,7 @@ export function createInventory(host) {
     return result;
   }
 
-  async function downloadBackup() {
+  async function downloadBackup(onProgress) {
     const {data, transfer, size} = await backup('export');
     if (data) return new Blob([Uint8Array.fromBase64(data)]);
     const parts = [];
@@ -283,18 +293,20 @@ export function createInventory(host) {
       if (bytes.length !== Math.min(size - offset, backupChunkSize)) throw new Error('Incomplete backup transfer');
       parts.push(bytes);
       offset += bytes.length;
+      onProgress?.(offset / size);
     }
     if (!parts.length) throw new Error('Empty backup transfer');
     return new Blob(parts);
   }
 
-  async function uploadBackup(bytes) {
+  async function uploadBackup(bytes, onProgress) {
     if (bytes.length <= backupChunkSize) return {data:bytes.toBase64()};
     const {transfer} = await backup('uploads', {size:bytes.length});
     for (let offset = 0; offset < bytes.length; offset += backupChunkSize) {
       const part = bytes.subarray(offset, offset + backupChunkSize);
       const {received} = await backup('uploads/' + encodeURIComponent(transfer), {offset, data:part.toBase64()});
       if (received !== offset + part.length) throw new Error('Incomplete backup upload');
+      onProgress?.(received / bytes.length);
     }
     return {upload:transfer};
   }
@@ -331,7 +343,7 @@ export function createInventory(host) {
   const timer = setInterval(refresh, 30000);
   host.signal.addEventListener('abort', () => { clearInterval(timer); clearTimeout(eventTimer); channel?.close(); }, {once:true});
   return {
-    personal,readFavorites,readPickerLayout,toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
+    readJobIndex, personal,readFavorites,readPickerLayout,toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);
