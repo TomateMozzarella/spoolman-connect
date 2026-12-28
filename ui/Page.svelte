@@ -739,7 +739,9 @@
           <div class="spool-face">
             <div class="spool-art-row">
               {@render spoolArt(selected ? color(selected) : 'var(--border, #888)')}
-              {#if row.spool_id}<span class="spool-number">#{row.spool_id}</span>{/if}
+              {#if row.spool_id}
+                <span class="spool-number" title={`${t('id')} #${row.spool_id}`}>#{row.spool_id}</span>
+              {/if}
             </div>
             <strong>{selected?.filament.name || (row.spool_id ? '—' : t('unassigned'))}</strong>
             <span class="muted">{selected ? [selected.filament.vendor?.name, selected.filament.material].filter(Boolean).join(' · ') || '—' : '—'}</span>
