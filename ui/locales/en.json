@@ -180,6 +180,7 @@
   "pendingLocalSave": "Spoolman responded, but the result could not be saved locally.",
   "spool": "Spool",
   "unassigned": "No spool",
+  "currentSpool": "Currently assigned spool",
   "cached": "Last loaded inventory · connection interrupted",
   "chooseSpool": "Choose spool",
   "unassign": "Unassign",

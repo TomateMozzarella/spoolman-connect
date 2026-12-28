@@ -180,6 +180,7 @@
   "pendingLocalSave": "Spoolman hat geantwortet. Der Abschluss konnte lokal nicht gespeichert werden.",
   "spool": "Rolle",
   "unassigned": "Keine Rolle",
+  "currentSpool": "Aktuell zugeordnete Rolle",
   "cached": "Letzter geladener Bestand · Verbindung unterbrochen",
   "chooseSpool": "Rolle auswählen",
   "unassign": "Zuordnung lösen",
