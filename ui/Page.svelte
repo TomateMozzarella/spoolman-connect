@@ -7,7 +7,7 @@
   import ActionInfo from './action-info.js';
   import SelectMenu from './select-menu.js';
   import { spoolPos, spoolNeg } from './spool-art.js';
-  import { filamentMass, remainingFraction, groupPickerSpools, matchesSpool, colourGroup, hexColour, toolLabel as formatToolLabel } from './filament.js';
+  import { filamentMass, remainingFraction, spoolIdentity, groupPickerSpools, matchesSpool, colourGroup, hexColour, toolLabel as formatToolLabel } from './filament.js';
   import { onMount, tick } from 'svelte';
   import UsageStatistics from './usage-statistics.js';
   import Preferences from './preferences.js';
@@ -737,8 +737,13 @@
             <h4>{row.tool ? toolLabel(row.tool) : t('noTools')}</h4>
           </div>
           <div class="spool-face">
-            {@render spoolArt(selected ? color(selected) : 'var(--border, #888)')}
-            <strong>{selected?.filament.name || (row.spool_id ? `${row.spool_id}` : t('unassigned'))}</strong>
+            <div class="spool-art-row">
+              {@render spoolArt(selected ? color(selected) : 'var(--border, #888)')}
+              {#if row.spool_id}
+                <span class="spool-number" title={`${t('id')} #${row.spool_id}`}>#{row.spool_id}</span>
+              {/if}
+            </div>
+            <strong>{selected?.filament.name || (row.spool_id ? '—' : t('unassigned'))}</strong>
             <span class="muted">{selected ? [selected.filament.vendor?.name, selected.filament.material].filter(Boolean).join(' · ') || '—' : '—'}</span>
             <div class="tool-weight">{@render fillLevel(selected)}</div>
             {#if row.tag_full_weight > 0}
@@ -1043,6 +1048,14 @@
     {:else if !openUsage.length}
       <p role="status">{t('noOpenUsage')}</p>
     {:else}
+      {#if bookingRow}
+        <p class="current-spool">
+          <small class="muted">{t('currentSpool')}</small>
+          <strong>{bookingRow.spool_id
+            ? spoolIdentity(spools.find((spool) => spool.id === bookingRow.spool_id), bookingRow.spool_id)
+            : t('unassigned')}</strong>
+        </p>
+      {/if}
       <ul class="usage-list">
         {#each openUsage as [print, usage] (print)}
           {@const bookingKey = JSON.stringify([bookingTool, print])}
@@ -1061,10 +1074,7 @@
                 <label>{t('bookingSpool')}
                   <SelectMenu label={t('bookingSpool')} bind:value={bookingSpool} options={[
                     {value:0,label:t('chooseSpool')},
-                    ...spools.map((spool) => ({
-                      value:spool.id,
-                      label:String(spool.id) + ' · ' + [spool.filament.name,spool.filament.material].filter(Boolean).join(' · '),
-                    })),
+                    ...spools.map((spool) => ({value:spool.id,label:spoolIdentity(spool)})),
                   ]} />
                 </label>
                 <button type="button" disabled={saving || !bookingSpool || connection !== 'ready'}
@@ -1413,6 +1423,11 @@
   .spool-face { display: grid; justify-items: center; text-align: center; grid-template-rows: 5rem repeat(3, minmax(1.4rem, auto)); gap: .18rem; min-width: 0; }
   .spool-face > :is(strong, .muted) { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tracking { font-size: .8rem; padding: .35rem .55rem; border-radius: .25rem; background: var(--muted, transparent); margin: auto 0 0; }
+  /* Equal side columns center the spool; the left one gives way when a long ID needs more room. */
+  .spool-art-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center;
+    column-gap: .3rem; justify-self: stretch; }
+  .spool-art-row > .spool-art { grid-column: 2; }
+  .spool-number { justify-self: start; white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
   .tool-weight { width:100%; min-height:2.45rem; margin-bottom:.55rem; }
   .empty-tool .tool-weight { visibility:hidden; }
   .tool-action-row { display:flex; gap:.3rem; align-items:center; }
@@ -1530,6 +1545,8 @@
   .review-check input:checked + .review-checkmark::after { content:''; box-sizing:content-box; width:.28rem; height:.5rem;
     border:solid #211008; border-width:0 .13rem .13rem 0; transform:translateY(-.05rem) rotate(45deg); }
   .review-check input:focus-visible + .review-checkmark { outline:2px solid #f47e45; outline-offset:3px; }
+  .current-spool { display: grid; gap: .2rem; margin: 0 0 .75rem; padding: .6rem .75rem; overflow-wrap: anywhere;
+    border: 1px solid var(--border, #777); border-radius: .45rem; }
   .usage-list { list-style: none; margin: 0; padding: 0; }
   .usage-list li { border-block-start: 1px solid var(--border, #777); padding: .75rem 0; }
   .usage-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .75rem; }

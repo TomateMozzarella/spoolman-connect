@@ -3,6 +3,12 @@ export function toolLabel(t, id) {
   return [`${t('tool')} ${head}`, ...slots.map((slot) => `${t('slot')} ${slot}`)].join(' · ');
 }
 
+// The ID comes first so it survives truncation. It is all that is shown for a spool missing from the inventory.
+export function spoolIdentity(spool, id = spool?.id) {
+  const filament = spool?.filament;
+  return [id, filament?.vendor?.name, filament?.name, filament?.material].filter(Boolean).join(' · ');
+}
+
 export function filamentMass(mm, profile) {
   const diameter = profile?.diameter;
   const density = profile?.density;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkFilament, colourGroup, filamentNeeds, groupPreflightResults, groupPickerSpools, matchesSpool, prioritizeSpools, remainingFraction, suggestSpools } from './filament.js';
+import { checkFilament, colourGroup, filamentNeeds, groupPreflightResults, groupPickerSpools, matchesSpool, prioritizeSpools, remainingFraction, spoolIdentity, suggestSpools } from './filament.js';
 
 test('uses only reported filaments and preserves unknown requirements', () => {
   const items = [
@@ -113,4 +113,12 @@ test('picker layout orders groups, avoids duplicates and preserves spools when g
   assert.deepEqual(groups(undefined), [['favorites',[3,4]], ['lastUsed',[2]], ['all',[1]]]);
   assert.deepEqual(groups({favorites:true, recent:true, first:'recent'}), [['lastUsed',[3,2]], ['favorites',[4]], ['all',[1]]]);
   assert.deepEqual(groups({favorites:false, recent:false, first:'recent'}), [['all',[1,2,3,4]]]);
+});
+
+test('spool identity leads with the unprefixed ID and omits unavailable details', () => {
+  const spool = {id: 12, filament: {name: 'Black', material: 'PLA', vendor: {name: 'Tangled'}}};
+  assert.equal(spoolIdentity(spool), '12 · Tangled · Black · PLA');
+  assert.equal(spoolIdentity({id: 12, filament: {name: 'Black'}}), '12 · Black');
+  assert.equal(spoolIdentity({id: 12, filament: {}}), '12');
+  assert.equal(spoolIdentity(undefined, 12), '12');
 });
