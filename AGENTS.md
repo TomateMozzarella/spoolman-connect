@@ -8,11 +8,11 @@
 
 | Task | Start with |
 | --- | --- |
-| Counter, spool switch or usage booking | [tracking.go](tracking.go), [tracking_test.go](tracking_test.go); then [store.go](store.go) and [spoolman.go](spoolman.go) if persistence or Spoolman writes are involved |
-| Assignment, inventory edits or permissions | [routes.go](routes.go), [tracking_test.go](tracking_test.go), [openapi.json](openapi.json) |
+| Counter, spool switch or usage booking | [tracking.go](internal/extension/tracking.go), [tracking_test.go](internal/extension/tracking_test.go); then [store.go](internal/extension/store.go) and [spoolman.go](internal/extension/spoolman.go) if persistence or Spoolman writes are involved |
+| Assignment, inventory edits or permissions | [routes.go](internal/extension/routes.go), [tracking_test.go](internal/extension/tracking_test.go), [openapi.json](openapi.json) |
 | Print confirmation or filament estimates | [ui/print.js](ui/print.js), [ui/filament.js](ui/filament.js), [ui/Preflight.svelte](ui/Preflight.svelte) and their matching tests |
 | Extension UI, cards or translations | [ui/index.js](ui/index.js), [ui/Page.svelte](ui/Page.svelte), [ui/PrinterCard.svelte](ui/PrinterCard.svelte), [ui/locales](ui/locales); keep English and German aligned |
-| Host integration or packaging | [main.go](main.go), [module.yaml](module.yaml), [GitHub release workflow](.github/workflows/github-release.yml) |
+| Host integration or packaging | [main.go](main.go), [extension startup](internal/extension/run.go), [module.yaml](module.yaml), [GitHub release workflow](.github/workflows/github-release.yml) |
 
 ## Protect inventory and print behavior
 

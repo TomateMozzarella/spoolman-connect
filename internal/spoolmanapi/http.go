@@ -4,10 +4,12 @@ package spoolmanapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -78,4 +80,17 @@ func Request(ctx context.Context, client *http.Client, base, method, path string
 		}
 	}
 	return nil
+}
+
+// Use sends a single consumption increment and returns any confirmed spool details.
+func Use(ctx context.Context, client *http.Client, base string, id int, mm float64) (Spool, error) {
+	// Wrapping the reader prevents net/http from creating a replayable request body.
+	body := struct{ io.Reader }{strings.NewReader(fmt.Sprintf(`{"use_length":%g}`, mm))}
+	var spool Spool
+	err := Request(ctx, client, base, http.MethodPut, fmt.Sprintf("/%d/use", id), body, &spool)
+	// A successful HTTP status confirms the debit even if its spool body is absent or unreadable.
+	if _, ok := errors.AsType[DecodeError](err); ok {
+		return Spool{}, nil
+	}
+	return spool, err
 }

@@ -208,15 +208,18 @@ For Docker, run the command inside the container using `/prusa_connect` and your
 
 ## Release notes
 
-See the [changelog](CHANGELOG.md) for changes in each version.
+See the [changelog](CHANGELOG.md) for changes in each version and the [roadmap](docs/roadmap.md) for upcoming work.
 
 ## Build from source
+
+The repository root contains the entry point expected by the Prusa Marketplace builder. The extension runtime and handlers are in [internal/extension](internal/extension), with storage, printer state, booking records, and Spoolman HTTP operations in separate internal packages.
 
 From the repository root, clone the Prusa Connect revision used by the release workflow, then build and test with Go and Node.js.
 
 ```sh
 node scripts/setup-sdk.mjs
 go test ./...
+go build .
 npm ci --prefix ui
 node --test ui/filament.test.mjs ui/print.test.mjs
 npm run build --prefix ui
