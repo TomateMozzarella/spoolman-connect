@@ -15,6 +15,7 @@ type Spool struct {
 	ID         int        `json:"id"`
 	Registered time.Time  `json:"registered,omitzero"`
 	Archived   bool       `json:"archived"`
+	Used       *float64   `json:"used_weight,omitempty"`
 	Remaining  *float64   `json:"remaining_weight"`
 	Initial    *float64   `json:"initial_weight"`
 	Location   string     `json:"location"`

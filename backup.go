@@ -240,20 +240,30 @@ func validBackup(b backupData) bool {
 	}
 	for key, record := range b.Assignments {
 		a := record.State
-		if !assignmentFilename.MatchString(key) || a.Pending < 0 || a.Unassigned < 0 ||
+		if !assignmentFilename.MatchString(key) || !validCorrection(a) || a.Pending < 0 || a.Unassigned < 0 ||
 			(a.SchemaVersion != 0 && a.SchemaVersion != dataSchemaVersion) ||
 			a.SpoolID < 0 || a.PendingSpool < 0 || (a.Pending > 0 && a.DebitSpool() <= 0) ||
 			a.Version >= 1<<53-1 || a.Revision >= 1<<53-1 ||
-			a.PendingPrint.MM < 0 || (a.Baseline != nil && a.Baseline.MM < 0) {
+			a.PendingPrint.MM < 0 || a.PendingPrint.Section < 0 || (a.Baseline != nil && a.Baseline.MM < 0) {
 			return false
 		}
+		for _, point := range a.Checkpoints {
+			if point.MM < 0 || point.Section < 2 || point.Dialog == "" || point.Job == "" || point.At.IsZero() {
+				return false
+			}
+		}
+		for _, m := range a.Measured {
+			if m.SpoolID < 0 || m.MM <= 0 || m.Section < 0 {
+				return false
+			}
+		}
 		for _, print := range a.Prints {
-			if print.MM < 0 {
+			if print.MM < 0 || print.Section < 0 {
 				return false
 			}
 		}
 		for _, entry := range a.History {
-			if entry.MM < 0 || entry.Grams < 0 || entry.SpoolID < 0 {
+			if entry.MM < 0 || entry.Section < 0 || entry.Grams < 0 || entry.SpoolID < 0 || !entry.ValidShares() {
 				return false
 			}
 		}
@@ -320,7 +330,14 @@ func (m *module) prepareRestore(b, current backupData, targets map[string]string
 		if a.StatsGeneration != sourceGeneration {
 			a.UsageDays = nil
 		}
+		// The target has its own statistics reset marker. Keep only shares
+		// represented by the restored totals, without changing the backup.
+		a.History = slices.Clone(a.History)
+		for i := range a.History {
+			a.History[i].RestoreShares(sourceGeneration, generation)
+		}
 		a.StatsGeneration = generation
+		a.OpenMeasurements()
 		a.Baseline, a.Attempt = nil, nil
 		a.Assigned, a.LastPrint, a.DialFailures, a.NextAttempt = 0, 0, 0, time.Time{}
 		if a.Pending > 0 {

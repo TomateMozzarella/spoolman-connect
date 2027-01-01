@@ -87,6 +87,7 @@ export function createInventory(host) {
   function request(resource,body,spoolId,offset,prefix) {
     const positionOperation = {
       'positions/assignment': ['set-spoolman-assignment', 'PUT'],
+      'positions/corrections': ['correct-spoolman-booking', 'POST'],
       'positions/bookings': ['book-spoolman-usage', 'POST'],
       'positions/pending/acknowledge': ['acknowledge-spoolman-booking', 'POST'],
       'positions/pending/retry': ['retry-spoolman-booking', 'POST'],
@@ -147,16 +148,22 @@ export function createInventory(host) {
     return pending;
   }
 
-  async function save(row, spool, resolve, book = false, print = '', source, retry = false) {
+  const positionVersion = ({device,tool,version}) => ({device,tool,version});
+
+  function save(row, spool, resolve, book = false, print = '', source, retry = false) {
+    const position = positionVersion(row);
+    if (resolve) return writePosition('positions/pending/' + (retry ? 'retry' : 'acknowledge'), position);
+    if (book) return writePosition('positions/bookings', {...position, spool_id:spool, print});
+    return writePosition('positions/assignment', {...position, spool_id:spool, assignment_version:row.assignment_version, source});
+  }
+
+  function correct({row, job, section, spoolID}, target) {
+    return writePosition('positions/corrections', {...positionVersion(row), job, section, from_spool_id:spoolID, spool_id:target});
+  }
+
+  async function writePosition(resource, body) {
     try {
-      const position = {device:row.device, tool:row.tool, version:row.version};
-      if (resolve) {
-        await call('positions/pending/' + (retry ? 'retry' : 'acknowledge'), position);
-      } else if (book) {
-        await call('positions/bookings', {...position, spool_id:spool, print});
-      } else {
-        await call('positions/assignment', {...position, spool_id:spool, assignment_version:row.assignment_version, source});
-      }
+      await call(resource, body);
       if (!host.signal.aborted) channel?.postMessage('changed');
       void refreshStatistics();
       if (snapshot.printerStatistics) void refreshPrinterStatistics();
@@ -343,7 +350,7 @@ export function createInventory(host) {
   const timer = setInterval(refresh, 30000);
   host.signal.addEventListener('abort', () => { clearInterval(timer); clearTimeout(eventTimer); channel?.close(); }, {once:true});
   return {
-    readJobIndex, personal,readFavorites,readPickerLayout,toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
+    readJobIndex, personal,readFavorites,readPickerLayout,toggleFavorite, setPickerLayout, refresh, refreshDashboard, refreshStatistics, refreshPrinterStatistics, refreshVersion, save, correct, call, clearAssignments, editSpool, moduleLog, preferences, resetStatistics, backup, downloadBackup, uploadBackup,
     subscribe(listen) {
       listeners.add(listen);
       listen(snapshot);

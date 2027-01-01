@@ -28,7 +28,9 @@ type Store struct {
 }
 
 func Open(ctx context.Context, grant wirerpc.DatabaseGrant) (*Store, *wirerpc.DatabaseState, error) {
-	db, report, err := moduledb.Open(ctx, grant, moduledb.Schema{Migrations: migrations, Floor: "20261216T030000_position_identity.sql"})
+	// Older writers would merge different sections and drop measurements
+	// waiting for a live spool selection when they next save the position.
+	db, report, err := moduledb.Open(ctx, grant, moduledb.Schema{Migrations: migrations, Floor: "20261228T000000_booking_sections.sql"})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -322,7 +324,14 @@ func (s *Store) SpoolInUse(ctx context.Context, id int) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var found bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spoolman_positions WHERE spool_id=$1 OR (pending_spool_id=$1 AND pending_mm>0))`, id).Scan(&found)
+	// Unsent sections can still reference a spool after its tag changes.
+	measured := `json_extract(p.body,'$.pending_correction.from_spool_id')=$1 OR json_extract(p.body,'$.pending_correction.spool_id')=$1 OR
+		EXISTS(SELECT 1 FROM json_each(p.body,'$.measured') m WHERE json_extract(m.value,'$.spool_id')=$1)`
+	if s.engine == wirerpc.DatabasePostgres {
+		measured = `(p.body::jsonb->'pending_correction'->>'from_spool_id')::bigint=$1 OR (p.body::jsonb->'pending_correction'->>'spool_id')::bigint=$1 OR
+			EXISTS(SELECT 1 FROM jsonb_array_elements(p.body::jsonb->'measured') m WHERE (m->>'spool_id')::bigint=$1)`
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM spoolman_positions p WHERE spool_id=$1 OR (pending_spool_id=$1 AND pending_mm>0) OR `+measured+`)`, id).Scan(&found)
 	return found, err
 }
 

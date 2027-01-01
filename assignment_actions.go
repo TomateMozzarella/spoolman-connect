@@ -88,7 +88,7 @@ func (m *module) validatePositionSwitch(w http.ResponseWriter, ctx context.Conte
 		if string(t.ID) == body.Tool {
 			found = true
 			if d.Connected {
-				current = jobReading(d, t)
+				current = jobReading(t, printerJob(d))
 			}
 			break
 		}
@@ -99,12 +99,13 @@ func (m *module) validatePositionSwitch(w http.ResponseWriter, ctx context.Conte
 	}
 	var state string
 	_ = json.Unmarshal(d.State["/state"], &state)
-	if a.SpoolID > 0 && d.Connected && activeJobState(state) {
-		if !strings.EqualFold(state, "PAUSED") {
+	replacing := replacementPause(d, state)
+	if a.SpoolID > 0 && d.Connected && (activeJobState(state) || replacing) {
+		if !strings.EqualFold(state, "PAUSED") && !replacing {
 			httpapi.CodedProblem(w, 409, "PAUSE_REQUIRED", "Pause the print before changing the spool.")
 			return a, false
 		}
-		if current == nil || a.Baseline == nil || current.Epoch != a.Baseline.Epoch || current.Tag != a.Baseline.Tag {
+		if current == nil || current.Missing || a.Baseline == nil || a.Baseline.Missing || current.Epoch != a.Baseline.Epoch || current.Tag != a.Baseline.Tag {
 			httpapi.CodedProblem(w, 409, "NO_SWITCH_COUNTER", "Changing this spool requires a continuous filament counter for the previous spool.")
 			return a, false
 		}

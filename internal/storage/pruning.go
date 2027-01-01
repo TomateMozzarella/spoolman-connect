@@ -49,7 +49,7 @@ func (s *Store) PruneRetired(ctx context.Context, scope, device string, historyC
 				rows.Close()
 				return err
 			}
-			if item.a.Unassigned == 0 && len(item.a.Prints) == 0 && item.a.PendingSpool == 0 {
+			if item.a.Unassigned == 0 && len(item.a.Prints) == 0 && len(item.a.Measured) == 0 && item.a.PendingSpool == 0 {
 				settled = append(settled, item)
 			}
 		}

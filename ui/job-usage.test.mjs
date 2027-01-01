@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {bookedUsageGroups} from './booking-groups.js';
-import {createJobReader, indexJobUsage, jobUsage} from './job-usage-data.js';
+import {bookedUsageGroups, historyGroups} from './booking-groups.js';
+import {createJobReader, indexJobUsage, jobUsage, printUsage, sectionRows, canCorrectSection,
+  historyCorrection, historyLines, correctionOptions, spoolFilter, isBooked, usageAmount} from './job-usage-data.js';
 
 import {filamentMass} from './filament.js';
 
@@ -88,4 +89,215 @@ test('cancels a queued read and keeps a shared read alive for other cells', asyn
   assert.equal(await shared,'one');
   await Promise.all(extra);
   assert.deepEqual([...calls.keys()],['one','two','three','four']);
+});
+
+const first = key('7', 10);
+const second = key('7', 90);
+const hostJob = {device_id:'xl', device_job_id:'7', started:at(0), ended:at(60)};
+
+test('corrections keep the exact job key across printers, reused numbers and quoted machine IDs', () => {
+  const job = key('"7"', 10);
+  const entry = {job,section:2,spool_id:9,mm:140,state:'confirmed'};
+  const row = {device:'xl',tool:'0',history:[entry,{...entry,job:second,mm:260}]};
+  const index = indexJobUsage([row, {...row,device:'core'}]);
+  const lines = jobUsage(index, hostJob);
+  assert.equal(lines.length,1);
+  assert.equal(lines[0].job,job);
+  assert.equal(lines[0].row,row);
+  assert.equal(lines[0].mm,140);
+  assert.deepEqual(printUsage(index,'xl',job),lines);
+  assert.equal(printUsage(index,'xl',second)[0].mm,260);
+  assert.deepEqual(printUsage(index,'xl',first),[]);
+});
+
+test('different local keys in a single host interval cannot be transferred as one section', () => {
+  const entry = {job:first,section:1,spool_id:9,mm:100,state:'confirmed'};
+  const index = indexJobUsage([{device:'xl',tool:'0',history:[entry,{...entry,job:key('7',20),mm:300}]}]);
+  assert.deepEqual(jobUsage(index,hostJob).map(line=>[line.job,line.mm]),[[first,100],[key('7',20),300]]);
+});
+
+test('each tool retains its own amounts across shared sections and repeated spools', () => {
+  const booked = (section, spool_id, mm) => ({job:first, section, spool_id, mm, state:'confirmed'});
+  const index = indexJobUsage([
+    {device:'xl',tool:'0', history:[booked(3,9,1000), booked(1,5,3600), booked(2,9,400), booked(2,9,800)]},
+    {device:'xl',tool:'1', history:[booked(1,12,800), booked(2,12,400), booked(3,12,1000)]},
+    {device:'xl',tool:'2', history:[booked(2,17,500)]},
+  ]);
+  const lines = jobUsage(index, hostJob);
+  assert.equal(lines.reduce((total, entry) => total + entry.mm, 0), 8500);
+  const rows = sectionRows(lines);
+  assert.deepEqual(rows.map(({number}) => number), [1,2,3]);
+  assert.deepEqual(rows.map(({cells}) => ['0','1','2'].map(id => cells.get(id)?.[0].mm)), [
+    [3600,800,undefined], [1200,400,500], [1000,1000,undefined],
+  ]);
+});
+
+test('measured, open and pending usage stay distinct from settled sections', () => {
+  const lines = jobUsage(indexJobUsage([{device:'xl',tool:'0',
+    history:[{job:first,section:1,spool_id:5,mm:10,state:'confirmed'}],
+    pending_mm:15,pending_print:{job:first,section:2},pending_spool_id:5,
+    measured:[{job:first,section:3,spool_id:5,mm:20}],
+    open_prints:{key:{job:first,section:4,mm:25}},
+  }]), hostJob);
+  assert.deepEqual(lines.map(({section,status,mm}) => [section,status,mm]), [
+    [1,'confirmed',10], [2,'needsReview',15], [3,'jobWaiting',20], [4,'toBook',25],
+  ]);
+});
+
+test('empty cells have no booking and each unassigned amount keeps its own print key', () => {
+  const open = {job:first, section:3, mm:275};
+  const lines = jobUsage(indexJobUsage([
+    {device:'xl',tool:'2',open_prints:{'123/3':open,'456/3':{...open,mm:50}}},
+    {device:'xl',tool:'0',history:[{job:first,section:1,spool_id:5,state:'confirmed',mm:350}]},
+  ]), hostJob);
+  const [one, three] = sectionRows(lines);
+  assert.equal(one.cells.has('2'),false);
+  assert.deepEqual(three.cells.get('2').map(line=>[line.status,line.print,line.mm]),[
+    ['toBook','123/3',275], ['toBook','456/3',50],
+  ]);
+  assert.equal(usageAmount(lines.filter(isBooked),'mm'),'350 mm');
+});
+
+test('one correction includes confirmed and reviewed deductions without double counting a pending transfer', () => {
+  const entry = {job:first, section:3, spool_id:9, state:'confirmed', mm:700, grams:2.1};
+  const row = {device:'xl', tool:'0', version:7, history:[entry, {...entry,state:'reviewed',mm:300,grams:.9}]};
+  const lines = jobUsage(indexJobUsage([row]), hostJob);
+  assert.equal(lines.length,1);
+  const [correction] = lines;
+  assert.equal(canCorrectSection(lines,correction),true);
+  assert.equal(correction.mm, 1000);
+  assert.equal(correction.grams, 3);
+  assert.equal(correction.row.version, 7);
+  assert.equal(correction.status,'reviewed');
+  for (const phase of ['credit','debit']) {
+    const pending = {...row,pending_mm:1000,pending_print:{job:first,section:3},
+      pending_correction:{phase,from_spool_id:9,spool_id:5},pending_spool_id:phase === 'credit' ? 9 : 5};
+    const review = jobUsage(indexJobUsage([pending]),hostJob);
+    assert.equal(review.reduce((sum,item) => sum + item.mm,0),1000);
+    assert.equal(canCorrectSection(review,review[0]), true);
+  }
+});
+
+test('only settled single-spool sections are correctable', () => {
+  const entry = {job:first,section:3,spool_id:9,state:'confirmed',mm:1000};
+  for (const changes of [
+    {history:[{...entry,section:0}]},
+    {history:[{...entry,state:'assumed'}]},
+    {history:[entry,{...entry,spool_id:5}]},
+    {pending_mm:1,pending_print:{job:second}},
+    {active_section:{job:first,section:3}},
+    {open_prints:{key:entry}},
+    {measured:[entry]},
+  ]) {
+    const lines = jobUsage(indexJobUsage([{device:'xl',tool:'0',history:[entry],...changes}]),hostJob);
+    for (const line of lines) assert.equal(canCorrectSection(lines,line),false);
+  }
+});
+
+test('history targets the same full section as Jobs across booking outcomes and filters', () => {
+  const entry = {job:first, section:3, spool_id:9, mm:700, state:'confirmed'};
+  const row = {device:'xl',tool:'0',version:7,history:[entry,{...entry,mm:300,state:'reviewed'},
+    {...entry,section:2}, {...entry,job:second}]};
+  const other = {...row,tool:'1',history:[{...entry,mm:25}]};
+  const index = indexJobUsage([other,row]);
+  const lines = jobUsage(index, hostJob);
+  const correction = historyCorrection(lines,{...entry,row});
+  assert.equal(correction.mm,1000);
+  assert.equal(correction.row,row);
+  assert.equal(historyCorrection(lines,{...row.history[1],row}),correction);
+  assert.equal(historyCorrection(lines,{...entry,row:other}).mm,25);
+  assert.equal(historyCorrection(lines,{...entry,job:second,row}),undefined);
+  assert.equal(historyCorrection(lines,{...entry,spool_id:10,row}),undefined);
+  assert.equal(historyCorrection(lines,{...entry,section:0,row}),undefined);
+  assert.equal(historyCorrection(lines,{...entry,row:{...row,device:'mini'}}),undefined);
+
+  const open = {...row,open_prints:{key:{job:first,section:3,mm:50}}};
+  const full = jobUsage(indexJobUsage([open]),hostJob);
+  assert.equal(historyCorrection(full,{...entry,row:open}),undefined);
+  assert.equal(historyCorrection(full,{...entry,row:open,section:2}).mm,700);
+});
+
+test('spool choices keep identical labels distinct and omit archived inventory', () => {
+  const roll = (id, material, archived=false) => ({id,archived,filament:{name:'Galaxy Black',material}});
+  const spools = [roll(81,'PLA'),roll(1,'PLA',true),roll(57,'PETG')];
+  const options = correctionOptions(spools);
+  assert.deepEqual(options,[
+    {label:'Galaxy Black #57',value:57,detail:'PETG'}, {label:'Galaxy Black #81',value:81,detail:'PLA'},
+  ]);
+  const filter = spoolFilter(key=>key, new Map(spools.map(spool=>[spool.id, spool])));
+  const matches = query => options.filter(option=>filter.matches(option,query)).map(option=>option.value);
+  assert.deepEqual(matches('black'),[57,81]);
+  assert.deepEqual(matches('PLA black'),[81]);
+  assert.deepEqual(matches('petg'),[57]);
+  assert.deepEqual(matches('#57'),[57]);
+  assert.deepEqual(matches('#5'),[]);
+});
+
+test('history keeps the full section as a single correction with individual booking outcomes', () => {
+  const entry = {job:first, section:3, spool_id:9, mm:700, state:'confirmed'};
+  const row = {device:'xl', tool:'0', history:[entry,{...entry,mm:300,state:'reviewed',reason:'timeout'}]};
+  const booked = [row.history.map(e=>({...e,row}))];
+  const jobLines = printUsage(indexJobUsage([row]), row.device, first);
+  const [group] = historyGroups(booked,[],[],'all');
+  const lines = historyLines(group.entries,jobLines);
+  assert.equal(lines.length,1);
+  assert.equal(lines[0].correction,jobLines[0]);
+  assert.equal(lines[0].mm,1000);
+  assert.deepEqual(lines[0].outcomes.map(o=>o.state),['confirmed','reviewed']);
+  assert.equal(lines[0].outcomes[1].reason,'timeout');
+});
+
+test('one print groups booked and open tools without counting open amounts or allowing partial corrections', () => {
+  const entry = {name:'Part',job:first,section:1,spool_id:9,state:'confirmed',mm:250};
+  const open = {name:'Part',job:first,section:1,mm:150};
+  const row = {device:'xl',tool:'0',history:[entry],open_prints:{a:open}};
+  const other = {device:'xl',tool:'1',open_prints:{b:open}};
+  const booked = [[{...entry,row}],[{...entry,job:second,row}]];
+  const unbooked = [[{...open,print:'a',row},{...open,print:'b',row:other}]];
+  const jobLines = printUsage(indexJobUsage([row,other]),row.device,first);
+  const groups = historyGroups(booked,unbooked,[],'all');
+  assert.equal(groups.length,2);
+  assert.equal(groups[0].unbooked,true);
+  const all = historyLines(groups[0].entries,jobLines);
+  assert.equal(all.length,3);
+  assert.equal(usageAmount(all.filter(isBooked),'mm'), '250 mm');
+  const [filtered] = historyGroups(booked,unbooked,[],'recentBookings');
+  assert.equal(historyLines(filtered.entries,jobLines)[0].correction,undefined);
+  assert.equal(historyGroups(booked,unbooked,[],'toBook')[0].entries.length,2);
+});
+
+test('pending correction appears once and remains visible under either history status', () => {
+  const entry = {job:first,section:2,spool_id:57,mm:900,state:'confirmed'};
+  const row = {device:'indx',tool:'7',history:[entry],pending_mm:900,pending_spool_id:81,
+    pending_print:{job:first,section:2},pending_correction:{from_spool_id:57,spool_id:81}};
+  const jobLines = printUsage(indexJobUsage([row]),row.device,first);
+  for (const filter of ['all','recentBookings','needsReview']) {
+    const [group] = historyGroups([[{...entry,row}]],[],[row],filter);
+    assert.equal(group.review,true);
+    assert.equal(group.entries.length,1);
+    assert.equal(historyLines(group.entries,jobLines)[0].correction,jobLines[0]);
+  }
+  const [pruned] = historyGroups([],[],[row],'needsReview');
+  assert.equal(pruned.entries[0].status,'needsReview');
+});
+
+test('outside-print sessions use actual sample times and remain read-only', () => {
+  const row = {device:'core',tool:'0'};
+  const entries = [120,60,0].map((n)=>({row,at:at(n),spool_id:42,mm:n+100,state:'confirmed'}));
+  const groups = historyGroups(bookedUsageGroups(entries),[],[],'all');
+  assert.equal(groups.length,1);
+  const lines = historyLines(groups[0].entries,[]);
+  const columns = sectionRows(lines,true);
+  assert.deepEqual(columns.map(s=>s.number),[start,start+60000,start+120000]);
+  assert.deepEqual(columns.map(s=>s.cells.get('0')[0].mm),[100,160,220]);
+  assert.equal(lines.some(line=>line.correction),false);
+  assert.equal(usageAmount(lines,'mm'),'480 mm');
+});
+
+test('each section total uses stored mass or falls back to the whole measured length', () => {
+  const lines = [{mm:120,grams:.5,status:'confirmed'}, {mm:130,grams:.4,status:'reviewed'}];
+  assert.equal(usageAmount(lines,'g'), '0.9 g');
+  assert.equal(usageAmount([...lines,{mm:100}],'g'), '350 mm');
+  assert.equal(usageAmount(lines,'mm'), '250 mm');
+  assert.equal(usageAmount([],'mm'), '—');
 });

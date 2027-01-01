@@ -176,7 +176,13 @@ func (s *spoolman) verifyAssignedInventory(ctx context.Context, registry endpoin
 		if other := registry.Scopes[state.ConnectionID]; other != "" && other != scope {
 			continue
 		}
+		for _, m := range state.Measured {
+			if !verified(m.SpoolID) {
+				return false, nil
+			}
+		}
 		if !verified(state.SpoolID) ||
+			state.Correction != nil && (!verified(state.Correction.From) || !verified(state.Correction.To)) ||
 			state.Pending > 0 && (state.DebitSpool() <= 0 || !verified(state.DebitSpool())) {
 			return false, nil
 		}

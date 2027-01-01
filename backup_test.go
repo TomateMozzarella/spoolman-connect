@@ -17,6 +17,7 @@ import (
 
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
 	"github.com/prusa3d/prusa-connect/sdk/wirerpc"
+	positionstate "github.com/tomatemozzarella/spoolman-connect/internal/position"
 )
 
 func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
@@ -33,8 +34,11 @@ func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
 	const generation = int64(1796799023276543291)
 	pending := assignment{SpoolID: 8, Pending: 25, PendingReason: "offline", Baseline: &reading{MM: 20},
 		Attempt: &debitAttempt{At: time.Now()}, Revision: 5, Version: 7, StatsGeneration: generation,
-		UsageDays: map[string]usageDay{"2026-12-01": {Total: usageTotals{MM: 37}}},
-		History:   []bookedUsage{{SpoolID: 8, Name: "Test.bgcode", MM: 37, State: "confirmed"}},
+		UsageDays:    map[string]usageDay{"2026-12-01": {Total: usageTotals{MM: 37}}},
+		PendingPrint: openUsage{Job: "7/1", Section: 2},
+		Checkpoints:  []positionstate.Checkpoint{{Job: "7/1", Section: 2, Dialog: "43", MM: 37, At: time.Now()}},
+		Measured:     []measuredUsage{{Key: "1/2", SpoolID: 8, OpenUsage: openUsage{Job: "7/1", Section: 2, MM: 40}}},
+		History:      []bookedUsage{{SpoolID: 8, Job: "7/1", Section: 1, Name: "Test.bgcode", MM: 37, State: "confirmed"}},
 	}
 	if err := old.save(key, pending); err != nil {
 		t.Fatal(err)
@@ -105,6 +109,8 @@ func TestBackupRestoreKeepsUsageAndDoesNotCarryPendingReplay(t *testing.T) {
 	a, err := s.load(targetKey)
 	if err != nil || a.Baseline != nil || a.Attempt != nil || a.PendingReason != "unconfirmed" || a.Version != 19 ||
 		a.Revision != 10 || a.Pending != 25 || len(a.History) != 1 || s.statsGeneration.Load() != 0 || a.StatsGeneration != 0 || len(a.UsageDays) != 1 ||
+		a.History[0].Section != 1 || a.PendingPrint.Section != 2 || len(a.Checkpoints) != 1 || a.Checkpoints[0].Dialog != "43" ||
+		len(a.Measured) > 0 || a.Prints["1/2"].Section != 2 || a.Prints["1/2"].MM != 40 ||
 		s.base != "http://new:7912" || restarted.configured.BackupKeep != 4 {
 		t.Fatalf("incorrect restored record: %+v, generation %d, error %v", a, s.statsGeneration.Load(), err)
 	}

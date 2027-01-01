@@ -244,11 +244,20 @@
         "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       }
     },
+    "/positions/corrections": {
+      "post": {
+        "operationId": "correct-spoolman-booking",
+        "summary": "Correct the spool for a settled tool and print section",
+        "description": "Requires permission to operate the printer. Returns all measured usage to the original spool and deducts it from the replacement. Leaves the loaded spool unchanged. If interrupted, reconcile both weights in Spoolman before acknowledging.",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionCorrection"}}}},
+        "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "422": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
+      }
+    },
     "/positions/pending/acknowledge": {
       "post": {
         "operationId": "acknowledge-spoolman-booking",
-        "summary": "Acknowledge a deduction already verified in Spoolman",
-        "description": "Requires permission to operate the printer. Clears the pending review and records the verified deduction in history.",
+        "summary": "Acknowledge a booking step already verified in Spoolman",
+        "description": "Requires permission to operate the printer. For a correction, acknowledge only after manually reconciling both spool weights. This updates local history and statistics without further inventory writes.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionVersion"}}}},
         "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       }
@@ -256,8 +265,8 @@
     "/positions/pending/retry": {
       "post": {
         "operationId": "retry-spoolman-booking",
-        "summary": "Retry a deduction the operator verified was missing in Spoolman",
-        "description": "Requires permission to operate the printer. Sends a new debit only after the operator has verified the earlier attempt.",
+        "summary": "Retry a booking step the operator verified was missing in Spoolman",
+        "description": "Requires permission to operate the printer. Only ordinary deductions can be retried. Reconcile interrupted corrections manually.",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PositionVersion"}}}},
         "responses": {"200": {"$ref": "#/components/responses/Saved"}, "400": {"$ref": "#/components/responses/Problem"}, "403": {"$ref": "#/components/responses/Problem"}, "409": {"$ref": "#/components/responses/Problem"}, "502": {"$ref": "#/components/responses/Problem"}, "503": {"$ref": "#/components/responses/Problem"}}
       }
@@ -372,6 +381,13 @@
           "spool_id": {"type": "integer", "minimum": 0}, "pending_spool_id": {"type": "integer", "minimum": 0},
           "pending_mm": {"type": "number", "minimum": 0}, "unassigned_mm": {"type": "number", "minimum": 0},
           "pending_reason": {"type": "string"}, "pending_retried": {"type": "boolean"}, "pending_last_used_hint": {"type": "boolean"},
+          "measured": {"type":"array","description":"Unsent measurements waiting for a spool selection or an earlier deduction.","items":{"allOf":[{"$ref":"#/components/schemas/OpenUsage"},{"type":"object","properties":{"spool_id":{"type":"integer","minimum":0},"key":{"type":"string"}}}]}},
+          "active_section": {"$ref": "#/components/schemas/OpenUsage"},
+          "pending_correction": {
+            "type": "object", "required": ["phase", "from_spool_id", "spool_id"],
+            "properties": {"phase": {"enum": ["credit", "debit"]}, "from_spool_id": {"type": "integer", "minimum": 1}, "spool_id": {"type": "integer", "minimum": 1},
+              "target": {"type": "object", "properties": {"grams_per_mm": {"type": "number", "exclusiveMinimum": 0}, "material": {"type": "string"}, "color": {"type": "string"}}}}
+          },
           "pending_print": {"$ref": "#/components/schemas/OpenUsage"},
           "open_prints": {"type": "object", "additionalProperties": {"$ref": "#/components/schemas/OpenUsage"}},
           "history": {"type": "array", "items": {"$ref": "#/components/schemas/BookedUsage"}},
@@ -379,14 +395,19 @@
           "assignment_version": {"type": "integer", "minimum": 0}
         }
       },
+      "PrintSection": {
+        "type": "integer", "minimum": 1,
+        "description": "One-based section of the print, shared across tools. Absent for older aggregates and usage outside a print."
+      },
       "OpenUsage": {
         "type": "object",
         "required": ["name", "mm"],
-        "properties": {"name": {"type": "string"}, "mm": {"type": "number", "minimum": 0}, "job": {"type": "string"}}
+        "properties": {"section":{"$ref":"#/components/schemas/PrintSection"}, "name": {"type": "string"}, "mm": {"type": "number", "minimum": 0}, "job": {"type": "string"}}
       },
       "BookedUsage": {
         "type": "object",
         "properties": {
+          "section": {"$ref":"#/components/schemas/PrintSection"},
           "job": {"type": "string"}, "name": {"type": "string"}, "spool_id": {"type": "integer", "minimum": 0},
           "mm": {"type": "number", "minimum": 0}, "grams": {"type": "number", "minimum": 0},
           "at": {"type": "string", "format": "date-time"}, "state": {"type": "string"},
@@ -401,6 +422,12 @@
       "PositionAssignment": {
         "allOf": [{"$ref": "#/components/schemas/PositionVersion"}, {"type": "object", "required": ["spool_id"],
           "properties": {"spool_id": {"type": "integer", "minimum": 0}, "assignment_version": {"type": "integer", "minimum": 0}, "source": {"type": "string", "enum": ["preflight"]}}}]
+      },
+      "PositionCorrection": {
+        "allOf": [{"$ref": "#/components/schemas/PositionVersion"}, {"type": "object",
+          "required": ["job", "section", "from_spool_id", "spool_id"],
+          "properties": {"job": {"type": "string", "minLength": 1, "description": "Use the exact job key from the booking history for this printer and tool."}, "section": {"$ref": "#/components/schemas/PrintSection"},
+            "from_spool_id": {"type": "integer", "minimum": 1}, "spool_id": {"type": "integer", "minimum": 1}}}]
       },
       "PositionBooking": {
         "allOf": [{"$ref": "#/components/schemas/PositionVersion"}, {"type": "object", "required": ["spool_id"],
