@@ -1,6 +1,8 @@
 <script>
+  import { printUsage, correctionNotice, correctionOptions, isBooked, spoolFilter, usageAmount as recordedAmount } from './job-usage-data.js';
   import TabStrip from './tab-strip.js';
-  import { bookedUsageGroups } from './booking-groups.js';
+  import UsageTable from './usage-table.js';
+  import { bookedUsageGroups, historyGroups } from './booking-groups.js';
   import IconButton from './icon-button.js';
   import SpoolSearch from './spool-search.js';
   import SpoolIcon from './spool-icon.js';
@@ -122,6 +124,8 @@
   const spoolPageSize = $derived(savedPageSize('inventory'));
   const historyPageSize = $derived(savedPageSize('history'));
   let spoolPage = $state(1);
+  const historyOptions = $derived(correctionOptions(spools));
+  let expanded = $state({});
   let historySearch = $state('');
   const historyFilters = ['all', 'needsReview', 'toBook', 'recentBookings'];
   let historyFilter = $state('all');
@@ -190,17 +194,12 @@
   const bookedGroups = $derived(bookedUsageGroups(rows.flatMap((row) => (row.history ?? [])
     .map((entry) => ({...entry, row})))
     .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))));
-  const recentPrints = $derived(deviceId ? bookedGroups.filter((entries) => entries[0].row.device === deviceId) : bookedGroups);
-  let historyRows = $derived([
-    ...reviewRows.map((row) => ({status:'needsReview', entries:[{row, name:row.pending_print?.name, mm:row.pending_mm,
-      spool_id:row.pending_spool_id || row.spool_id}]})),
-    ...unbookedPrints.map((entries) => ({status:'toBook', entries})),
-    ...recentPrints.map((entries) => ({status:'recentBookings', entries})),
-  ].filter((row) => (historyFilter === 'all' || historyFilter === row.status) &&
-    (!historySearch.trim() || row.entries.some((entry) => entry.name?.toLocaleLowerCase().includes(historySearch.trim().toLocaleLowerCase()))))
-    .sort(compareHistory));
+  const historyRows = $derived(historyGroups(bookedGroups, unbookedPrints, reviewRows, historyFilter)
+    .filter(({entries}) => matchesHistory(entries)).sort(compareHistory));
   let historyPageCount = $derived(pageCount(historyRows.length, historyPageSize));
   let currentHistoryPage = $derived(Math.min(historyPage, historyPageCount));
+  const historyPageRows = $derived(pageRows(historyRows, currentHistoryPage, historyPageSize));
+  const allExpanded = $derived(historyPageRows.every(isExpanded));
   const pendingReasons = {
     offline: 'pendingOffline',
     connection_interrupted: 'pendingConnectionInterrupted',
@@ -308,7 +307,7 @@
 
   function historyDate(entries) {
     const entry = entries[0];
-    return Date.parse(entry.at) || Number(entry.print || 0) / 1e6;
+    return Date.parse(entry.at) || Number(entry.print?.split('/')[0] || 0) / 1e6;
   }
 
   function groupConsumption(entries) {
@@ -319,6 +318,42 @@
 
   function groupedUsageAmount(entries) {
     return usageAmount(entries.reduce((sum, item) => sum + item.mm, 0), 0, groupConsumption(entries));
+  }
+
+  function historyTitle(entries) {
+    const first = entries[0];
+    return entries.find((entry) => entry.name)?.name ||
+      t(first.job || first.print ? 'unnamedPrint' : first.spool_id ? 'usageOutsidePrint' : 'unbookedUsage');
+  }
+
+  function matchesHistory(entries) {
+    const query = historySearch.trim().toLocaleLowerCase();
+    if (!query) return true;
+    const {row} = entries[0];
+    const title = (historyTitle(entries) + ' ' + (row.name || row.device)).toLocaleLowerCase();
+    const terms = query.split(/\s+/).filter((term) => !title.includes(term));
+    if (!terms.length) return true;
+    return entries.some((entry) => {
+      const spool = spoolsById.get(entry.spool_id);
+      return spool ? matchesSpool(spool, terms.join(' '), t('color_' + colorGroup(spool))) :
+        entry.spool_id && terms.every((term) => term.replace(/^#/, '') === String(entry.spool_id));
+    });
+  }
+
+  function historyTotal(entries) {
+    const booked = entries.filter(isBooked);
+    if (!booked.length) return groupedUsageAmount(entries);
+    const total = recordedAmount(booked, data.usageUnit, spoolsById);
+    return booked.length === entries.length ? total : t('bookedFilter') + ' ' + total;
+  }
+
+  function isExpanded(group, index) {
+    return expanded[group.key] ?? (index === 0 || !!group.review || !!group.unbooked);
+  }
+
+  function togglePage() {
+    const open = !allExpanded;
+    for (const group of historyPageRows) expanded[group.key] = open;
   }
 
   function compareHistory(left, right) {
@@ -334,10 +369,10 @@
     historyPage = 1;
   }
 
-  async function showBookings(row, print) {
+  async function showBookings(row) {
     bookingTool = keyOf(row);
     verifiedBookingVersion = undefined;
-    confirming = print === undefined || row.pending_mm > 0 ? '' : JSON.stringify([bookingTool, print]);
+    confirming = '';
     bookingSpool = 0;
     writeError = '';
     await tick();
@@ -747,10 +782,14 @@
           </div>
           {#if row.tool && row.pending_mm > 0}
             <div class="pending-banner">
-              <div><strong>{t(row.pending_reason === 'offline' ? 'pendingWaiting' : 'pendingPaused')}</strong>
-                <span>{usageAmount(row.pending_mm, row.pending_spool_id || row.spool_id)} · {row.pending_spool_id || row.spool_id}</span>
-              </div>
-              <button type="button" onclick={() => showBookings(row)}>{t('reconcile')}</button>
+              {#if row.pending_correction}
+                {@render reconcileSpools(row)}
+              {:else}
+                <div><strong>{t(row.pending_reason === 'offline' ? 'pendingWaiting' : 'pendingPaused')}</strong>
+                  <span>{usageAmount(row.pending_mm, row.pending_spool_id || row.spool_id)} · {row.pending_spool_id || row.spool_id}</span>
+                </div>
+                <button type="button" onclick={() => showBookings(row)}>{t('reconcile')}</button>
+              {/if}
             </div>
           {:else}
             <p class:available={row.connected && row.has_odometer} class="tracking">{!row.connected ? t('offline') : row.has_odometer ? t('counter') : t('noCounter')}</p>
@@ -786,74 +825,53 @@
   {#if !deviceId && view === 'history' && !positionsError}
     <section class="usage-history">
       <div class="filters">
-        <label>{t('historySearch')}
-          <input type="search" placeholder={t('historySearch')} bind:value={historySearch} oninput={() => historyPage = 1} />
+        <label class="history-search">{t('historySearch')}
+          <input type="search" placeholder={t('historySearchHint')} bind:value={historySearch} oninput={() => historyPage = 1} />
         </label>
         <label>{t('historyStatus')}
           <SelectMenu label={t('historyStatus')} bind:value={historyFilter} onchange={() => historyPage = 1} height="2.65rem"
             options={historyFilters.map((filter) => ({value:filter,label:t(filter === 'recentBookings' ? 'bookedFilter' : filter)}))} />
         </label>
-      </div>
-      {#if historyRows.length}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex (Allow keyboard users to scroll the table.) -->
-        <div class="table-scroll" tabindex="0">
-          <table class="history-table">
-            <thead><tr>
-              <th aria-sort={historySort === 'date' ? (historyDescending ? 'descending' : 'ascending') : undefined}>
-                <button class="column-sort" type="button" onclick={() => sortHistory('date')}>{t('historyPrintDate')}{historySort === 'date' ? (historyDescending ? ' ↓' : ' ↑') : ''}</button>
-              </th>
-              <th>{t('mountedAt')}</th><th>{t('spool')}</th>
-              <th aria-sort={historySort === 'consumption' ? (historyDescending ? 'descending' : 'ascending') : undefined}>
-                <button class="column-sort" type="button" onclick={() => sortHistory('consumption')}>{t('historyConsumption')}{historySort === 'consumption' ? (historyDescending ? ' ↓' : ' ↑') : ''}</button>
-              </th>
-              <th>{t('historyStatus')}</th>
-            </tr></thead>
-            <tbody>
-              {#each pageRows(historyRows, currentHistoryPage, historyPageSize) as {status, entries}}
-                {@const grouped = status === 'recentBookings' && !entries[0].job && entries.length > 1}
-                {#each grouped ? entries.slice(0,1) : entries as entry, index}
-                  {@const bookedSpool = spoolsById.get(entry.spool_id)}
-                  <tr>
-                    {#if index === 0}
-                      <td class:history-group-title={grouped} rowspan={grouped ? 1 : entries.length}>
-                        {#if grouped}
-                          {@render tableDetailLink(t('usageOutsidePrint'), () => showBookingGroup(entries))}
-                        {:else}
-                          <strong>{entries.find((item) => item.name)?.name || t(entry.job || entry.print ? 'unnamedPrint' : entry.spool_id ? 'usageOutsidePrint' : 'unbookedUsage')}</strong>
-                        {/if}
-                        {#if historyDate(entries)}<small>{printDate.format(historyDate(entries))}</small>{/if}
-                      </td>
-                    {/if}
-                    <td>{entry.row.name || entry.row.device}<small>{toolLabel(entry.row.tool)}</small></td>
-                    <td>
-                      {#if bookedSpool}
-                        <button type="button" class="filament-link history-spool" onclick={() => showDetails(bookedSpool)}>
-                          <span class="swatch" style:background={color(bookedSpool)}></span>
-                          <span>{bookedSpool.filament.name || t('spool')} <small>{bookedSpool.id}</small></span>
-                          <span class="link-glyph" aria-hidden="true">↗</span>
-                        </button>
-                      {:else}
-                        {entry.spool_id ? String(entry.spool_id) : '—'}
-                      {/if}
-                    </td>
-                    <td>{grouped ? groupedUsageAmount(entries) : usageAmount(entry.mm, entry.spool_id, entry.grams)}</td>
-                    <td>
-                      {#if status === 'recentBookings'}
-                        {t('booking_' + entry.state)}
-                        {#if entry.retried}<small>{t('bookingRetried')}</small>{/if}
-                        {#if entry.reason}<small>{t(pendingReasons[entry.reason] ?? 'pendingUnconfirmed')}</small>{/if}
-                      {:else}
-                        <button type="button" onclick={() => showBookings(entry.row, entry.print)}>
-                          {t(status === 'needsReview' ? (entry.row.pending_reason === 'offline' ? 'pendingWaiting' : 'reconcile') : 'chooseSpool')}
-                        </button>
-                      {/if}
-                    </td>
-                  </tr>
-                {/each}
-              {/each}
-            </tbody>
-          </table>
+        <div class="history-order">
+          {t('sortBy')}
+          <div>
+            {#each ['date','consumption'] as orderBy}
+              <button type="button" aria-pressed={historySort === orderBy} onclick={() => sortHistory(orderBy)}>
+                {t(orderBy === 'date' ? 'historyPrintDate' : 'historyConsumption')}{historySort === orderBy ? (historyDescending ? ' ↓' : ' ↑') : ''}
+              </button>
+            {/each}
+          </div>
         </div>
+        {#if historyPageRows.length}
+          <button type="button" class="toggle-page" onclick={togglePage}>{t(allExpanded ? 'collapseAll' : 'expandAll')}</button>
+        {/if}
+      </div>
+      {#if writeError}<p class="inventory-error" role="alert">{writeError}</p>{/if}
+      {#if historyRows.length}
+        {#each historyPageRows as group, index (group.key)}
+          {@const entries = group.entries}
+          {@const first = entries[0]}
+          {@const open = isExpanded(group, index)}
+          {@const date = historyDate(entries)}
+          <section class="history-group">
+            <button type="button" class="history-heading" aria-expanded={open} onclick={() => expanded[group.key] = !open}>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+                <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <strong>{historyTitle(entries)}</strong>
+              <span>{first.row.name || first.row.device}</span>
+              {#if group.review}<span class="warning">{t('needsReview')}</span>{/if}
+              {#if group.unbooked}<span class="warning">{t('toBook')}</span>{/if}
+              <span class="history-date">{date ? printDate.format(date) : t('bookingTimeUnknown')}</span>
+              {#if !open}<strong>{historyTotal(entries)}</strong>{/if}
+            </button>
+            {#if open}
+              <UsageTable {t} {inventory} {entries} jobLines={first.job ? printUsage(inventory.readJobIndex(rows), first.row.device, first.job) : []}
+                unit={data.usageUnit} stock={spoolsById} options={historyOptions} ready={connection === 'ready'} bind:saving
+                ondetails={showDetails} onreview={showBookings} {pendingReasons} />
+            {/if}
+          </section>
+        {/each}
         {@render pagination(currentHistoryPage, historyPageCount, (page) => historyPage = page)}
       {:else}
         <p class="muted">{t('noHistoryEntries')}</p>
@@ -1007,6 +1025,10 @@
       <details><summary>{t(title)}</summary><p>{t(body)}</p></details>
     {/each}
   </dialog>
+  {#snippet reconcileSpools(row)}
+    <span>{correctionNotice(t, row)}</span>
+    <button type="button" disabled={saving || positionsError} onclick={() => save(row, 0, true)}>{t('weightsCorrected')}</button>
+  {/snippet}
   <dialog bind:this={bookingDialog} aria-label={t(bookingRow?.pending_mm > 0 ? 'pendingTitle' : 'openUsage')} onpointerdown={dismissOnBackdrop}>
     <div class="dialog-heading">
       <div><h2>{t(bookingRow?.pending_mm > 0 ? 'pendingTitle' : 'openUsage')}</h2>
@@ -1015,7 +1037,9 @@
       <IconButton label={t('close')} icon="close" onclick={() => bookingDialog.close()} />
     </div>
     {#if writeError}<p role="alert">{writeError}</p>{/if}
-    {#if bookingRow?.pending_mm > 0}
+    {#if bookingRow?.pending_correction}
+      {@render reconcileSpools(bookingRow)}
+    {:else if bookingRow?.pending_mm > 0}
       <dl class="pending-details">
         <div><dt>{t('spool')}</dt><dd>{pendingSpoolID}{pendingSpoolName ? ` · ${pendingSpoolName}` : ''}</dd></div>
         <div><dt>{t('pendingLength')}</dt><dd>{usageAmount(bookingRow.pending_mm, pendingSpoolID)}</dd></div>
@@ -1050,7 +1074,8 @@
             <div class="usage-row">
               <div class="usage-file">
                 <strong>{print ? usage.name || t('unnamedPrint') : t('unbookedUsage')}</strong>
-                {#if /^\d{19}$/.test(print)}<small class="muted">{printDate.format(Number(print) / 1e6)}</small>{/if}
+                {#if usage.section}<small>{t('jobSection')} {usage.section}</small>{/if}
+                {#if /^\d{19}$/.test(print.split('/')[0])}<small class="muted">{printDate.format(Number(print.split('/')[0]) / 1e6)}</small>{/if}
               </div>
               <span class="usage-length">{usageAmount(usage.mm, confirming === bookingKey ? bookingSpool : 0)}</span>
               <button type="button" aria-expanded={confirming === bookingKey} disabled={saving || connection !== 'ready'}
@@ -1059,13 +1084,8 @@
             {#if confirming === bookingKey}
               <div class="usage-form">
                 <label>{t('bookingSpool')}
-                  <SelectMenu label={t('bookingSpool')} bind:value={bookingSpool} options={[
-                    {value:0,label:t('chooseSpool')},
-                    ...spools.map((spool) => ({
-                      value:spool.id,
-                      label:String(spool.id) + ' · ' + [spool.filament.name,spool.filament.material].filter(Boolean).join(' · '),
-                    })),
-                  ]} />
+                  <SelectMenu label={t('bookingSpool')} bind:value={bookingSpool} placeholder={t('chooseSpool')}
+                    filter={spoolFilter(t, spoolsById)} options={historyOptions} />
                 </label>
                 <button type="button" disabled={saving || !bookingSpool || connection !== 'ready'}
                   onclick={() => save(bookingRow, bookingSpool, false, true, print)}>{t('bookUsage')}</button>
@@ -1343,8 +1363,6 @@
 {/snippet}
 
 <style>
-  td.history-group-title { padding:0; }
-  .history-group-title > small { padding:0 .8rem .45rem; }
   .booking-group-dialog { width:min(34rem,calc(100% - 1.5rem)); overflow:hidden; }
   .booking-group-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr); }
   .booking-group-dialog .dialog-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; }
@@ -1384,7 +1402,7 @@
   h2 { font-size: 1.05rem; font-weight: 650; margin: 0 0 .45rem; }
   h3 { font-size: .95rem; margin: 0; font-weight: 650; }
   h4 { font-size: .9rem; margin: 0; font-weight: 600; }
-  .notice, article, .table-scroll { background: var(--surface, transparent); border: 1px solid var(--border, #777); border-radius: .75rem; }
+  .notice, article { background: var(--surface, transparent); border: 1px solid var(--border, #777); border-radius: .75rem; }
   .notice { max-width: 42rem; padding: 1.35rem; border-inline-start: .24rem solid var(--primary, #e85d28); }
   .notice p { margin: 0 0 1rem; }
   .initial-load { max-width:none; padding-block-start:clamp(1.15rem, 3vw, 2rem); }
@@ -1464,18 +1482,28 @@
   .usage-history { margin-block: 1rem; }
   .history-pages { display:flex; flex-wrap:wrap; gap:.35rem; align-items:center; justify-content:center; margin-top:.8rem; }
   .history-pages button[aria-current="page"] { border-color:#ef7c45; }
-  .history-table { min-width:50rem; }
-  .history-table th:nth-child(1) { width:28%; }
-  .history-table th:nth-child(2) { width:22%; }
-  .history-table th:nth-child(3) { width:16%; }
-  .history-table th:nth-child(4) { width:12%; }
-  .history-table th:nth-child(5) { width:22%; }
-  .history-table td { white-space:normal; overflow-wrap:anywhere; }
-  .history-table small { display:block; opacity:.72; }
-  .history-table .history-spool { display:flex; align-items:baseline; gap:.3rem; padding:.2rem .25rem;
-    white-space:normal; overflow-wrap:anywhere; }
-  .history-spool .swatch { flex:none; }
-  .history-spool small { display:inline; white-space:nowrap; }
+  .history-order { display:grid; gap:.3rem; font-size:.85rem; }
+  .filters .history-search { width:min(100%,20rem); }
+  .filters .history-search input { width:100%; min-width:0; }
+  .history-order button { font-weight:400; }
+  .history-order button[aria-pressed=true] { background:var(--muted,#8882); font-weight:600; }
+  .toggle-page { margin-inline-start:auto; }
+  .history-group { margin-bottom:.8rem; padding:.75rem 1rem; background:var(--surface, transparent);
+    border:1px solid var(--border,#8884); border-radius:.6rem; }
+  .history-heading { display:flex; width:100%; align-items:center; flex-wrap:wrap; gap:.5rem 1rem;
+    border:0; padding:.25rem 0; background:transparent; text-align:start; font-weight:400; overflow-wrap:anywhere; }
+  .history-heading:hover strong:first-of-type { text-decoration:underline; }
+  .history-heading[aria-expanded=true] { margin-bottom:.7rem; }
+  .history-heading[aria-expanded=true] svg { transform:rotate(90deg); }
+  .history-heading strong { font-weight:600; font-variant-numeric:tabular-nums; }
+  .history-heading span { font-size:.85rem; opacity:.8; }
+  .history-heading .warning { color:var(--warning-text,#ba6012); opacity:1; }
+  .history-date { margin-inline-start:auto; }
+  @media (max-width:640px) {
+    .history-group { padding:.55rem; }
+    .history-heading { gap:.35rem .6rem; }
+    .history-date { margin-inline-start:0; }
+  }
   .assignment-cell { text-align:center; }
   .assignment-actions { display:flex; align-items:center; justify-content:center; gap:.3rem; }
   .assignment-actions > button { white-space:nowrap; padding-inline:.55rem; overflow-wrap:normal; }
@@ -1549,7 +1577,6 @@
   dd { margin: 0; font-weight: 600; }
   .related { list-style:none; padding:0; }
   .related li { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: .35rem .7rem; padding: .55rem 0; border-bottom: 1px solid var(--border, #777); }
-  .table-scroll { overflow-x: auto; }
   table { width: 100%; min-width: 80rem; table-layout: fixed; border-collapse: collapse; text-align: left; }
   th:nth-child(1) { width: 7%; }
   th:nth-child(2) { width: 14%; }

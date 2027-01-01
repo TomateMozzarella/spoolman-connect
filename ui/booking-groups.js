@@ -33,3 +33,37 @@ export function bookedUsageGroups(entries) {
   }
   return groups;
 }
+
+// A print can have booked usage on one tool and open usage on another.
+// Keep the existing outside-print sessions separate, even on the same printer.
+export function historyGroups(booked, unbooked, review, filter) {
+  const groups = new Map();
+  const transfers = new Set();
+  function add(entry, status, session) {
+    const {row, job} = entry;
+    const pending = row.pending_correction && job && job === row.pending_print?.job &&
+      entry.section === row.pending_print.section && status === 'recentBookings';
+    if (pending) transfers.add(row);
+    if (filter !== 'all' && filter !== status && !(pending && filter === 'needsReview')) return;
+    const key = JSON.stringify([row.device, job || [row.tool, status, session]]);
+    const group = groups.get(key) ?? {key, entries:[]};
+    if (pending || status === 'needsReview') group.review = true;
+    if (status === 'toBook') group.unbooked = true;
+    group.entries.push({...entry, status:entry.state ?? status});
+    groups.set(key, group);
+  }
+  for (const entries of booked) {
+    const first = entries.at(-1);
+    const session = [first.at, first.spool_id, first.state, first.retried, first.reason];
+    for (const entry of entries) add(entry, 'recentBookings', session);
+  }
+  for (const entries of unbooked) {
+    for (const entry of entries) add(entry, 'toBook', entry.print);
+  }
+  for (const row of review) {
+    // An interrupted transfer is already represented by its original booking.
+    if (!transfers.has(row)) add({...row.pending_print, row, mm:row.pending_mm,
+      spool_id:row.pending_spool_id || row.spool_id}, 'needsReview');
+  }
+  return [...groups.values()];
+}
