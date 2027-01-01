@@ -23,15 +23,15 @@ import (
 type reading = positionstate.Reading
 type printReading = positionstate.PrintReading
 type openUsage = positionstate.OpenUsage
+type measuredUsage = positionstate.Measured
 type assignment = positionstate.Assignment
 
 var errBookingQueued = errors.New("waiting for Spoolman connection")
 
-func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
-	r := readingFor(tool)
+func printerJob(d deviceapi.Device) *printReading {
 	id := string(d.State[connectorapi.JobIDPath])
-	if r == nil || id == "" || id == "null" || id == `""` {
-		return r
+	if !d.Connected || id == "" || id == "null" || id == `""` {
+		return nil
 	}
 	var state string
 	_ = json.Unmarshal(d.State[connectorapi.JobStatePath], &state)
@@ -43,7 +43,31 @@ func jobReading(d deviceapi.Device, tool *connectorapi.Tool) *reading {
 	}
 	var deviceState string
 	_ = json.Unmarshal(d.State["/state"], &deviceState)
-	r.Job = &printReading{ID: id, Name: name, Active: activeJobState(state) || activeJobState(deviceState)}
+	// ATTENTION can cover a running print even when /job/state is missing.
+	attention := strings.EqualFold(deviceState, "ATTENTION")
+	active := activeJobState(state) || activeJobState(deviceState) ||
+		(attention && (state == "" || strings.EqualFold(state, "ATTENTION")))
+	print := &printReading{ID: id, Name: name, Active: active}
+	if active {
+		if deviceState == "" {
+			deviceState = state
+		}
+		print.Paused = attention || strings.EqualFold(deviceState, "PAUSED") || strings.EqualFold(deviceState, "PAUSING")
+		print.Replacement = replacementDialog(d)
+	}
+	return print
+}
+
+func jobReading(tool *connectorapi.Tool, print *printReading) *reading {
+	r := readingFor(tool)
+	if r == nil && print != nil && print.Replacement != "" {
+		r = &reading{Missing: true}
+	}
+	if r != nil && print != nil {
+		// Each tool advances its own baseline and local start time.
+		job := *print
+		r.Job = &job
+	}
 	return r
 }
 
@@ -118,6 +142,7 @@ func (m *module) samplePositions(ctx context.Context, s *spoolman, devices []dev
 		if d.Retired {
 			continue
 		}
+		print := printerJob(d)
 		for _, tool := range positions(d) {
 			select {
 			case parallel <- struct{}{}:
@@ -126,7 +151,7 @@ func (m *module) samplePositions(ctx context.Context, s *spoolman, devices []dev
 			}
 			var r *reading
 			if d.Connected {
-				r = jobReading(d, tool)
+				r = jobReading(tool, print)
 			}
 			workers.Go(func() {
 				defer func() { <-parallel }()
@@ -161,31 +186,20 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 	}
 	needsIdentity := exists && a.DeviceID == "" && s.database != nil
 	a.ScopeID, a.DeviceID, a.ToolID = endpointID(s.seed()), device, tool
-	if a.Pending > 0 {
-		if needsIdentity {
-			if err := s.saveContext(ctx, key, a, true); err != nil {
-				return err
-			}
+	pending := a.Pending > 0
+	changed := pruneOpenUsage(&a, time.Now(), s.historyRetention)
+	next := a
+	if r != nil {
+		if r.Job != nil && r.Job.Active {
+			r.Job.Started = started
 		}
-		return s.recoverBooking(ctx, key, a, device, tool)
+		var advanced bool
+		next, advanced = advance(a, r)
+		changed = changed || advanced
 	}
-	pruned := pruneOpenUsage(&a, time.Now(), s.historyRetention)
-	if pruned {
-		a.Version++
-	}
-	if r == nil {
-		if pruned || needsIdentity {
-			return s.saveContext(ctx, key, a, true)
-		}
-		return nil
-	}
-	if r.Job != nil && r.Job.Active {
-		r.Job.Started = started
-	}
-	next, changed := advance(a, r)
-	if !changed {
-		if pruned || needsIdentity {
-			return s.saveContext(ctx, key, a, true)
+	if !changed && !needsIdentity {
+		if pending {
+			return s.recoverBooking(ctx, key, a, device, tool)
 		}
 		return nil
 	}
@@ -195,10 +209,13 @@ func (m *module) track(ctx context.Context, s *spoolman, device, tool string, r 
 	if err != nil {
 		return err
 	}
+	if pending {
+		return s.recoverBooking(ctx, key, next, device, tool)
+	}
 	if next.SpoolID != a.SpoolID {
 		log.Printf("Spoolman event=tag_changed device=%q tool=%q old_spool=%d unassigned=%q",
 			device, tool, a.SpoolID, s.usageLabel(0, next.Unassigned-a.Unassigned))
-	} else if !s.quietUnassigned && next.SpoolID == 0 && a.Baseline != nil && a.Baseline.Epoch == r.Epoch &&
+	} else if r != nil && !s.quietUnassigned && next.SpoolID == 0 && a.Baseline != nil && a.Baseline.Epoch == r.Epoch &&
 		a.Baseline.Tag == r.Tag && r.MM > a.Baseline.MM {
 		log.Printf("Spoolman event=unassigned_usage device=%q tool=%q usage=%q", device, tool, s.usageLabel(0, r.MM-a.Baseline.MM))
 	}

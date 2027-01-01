@@ -26,7 +26,7 @@ func (c trackingConnection) Subscribe(ctx context.Context, params busapi.Subscri
 }
 
 var trackingEvents = []string{
-	event.TypeDeviceTelemetrySampled, event.TypeDeviceStateChanged, event.TypeDevicePresenceChanged,
+	event.TypeDeviceTelemetrySampled, event.TypeDeviceStateChanged, event.TypeDeviceIssuesChanged, event.TypeDevicePresenceChanged,
 	event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceRecordChanged, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled,
 }
 
@@ -53,7 +53,7 @@ func trackingWindow(window busapi.Window) trackingSignal {
 				continue
 			}
 			switch envelope.Type {
-			case event.TypeDeviceStateChanged, event.TypeDevicePresenceChanged, event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceRecordChanged, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled:
+			case event.TypeDeviceStateChanged, event.TypeDeviceIssuesChanged, event.TypeDevicePresenceChanged, event.TypeDeviceArrived, event.TypeDeviceDeparted, event.TypeDeviceRecordChanged, event.TypeDeviceJobStarted, event.TypeDeviceJobSettled:
 				signal.devices[origin.ID()] = true
 			case event.TypeDeviceTelemetrySampled:
 				var sample struct {

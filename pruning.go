@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"log"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prusa3d/prusa-connect/sdk/deviceapi"
+	positionstate "github.com/tomatemozzarella/spoolman-connect/internal/position"
 )
 
 // Fold old unassigned print details into the still-bookable unassigned amount.
@@ -21,7 +24,8 @@ func pruneOpenUsage(a *assignment, now time.Time, retention int) bool {
 	cutoff := now.AddDate(0, 0, -retention).UnixNano()
 	changed := false
 	for key, entry := range a.Prints {
-		at, err := strconv.ParseInt(key, 10, 64)
+		started, _, _ := strings.Cut(key, "/")
+		at, err := strconv.ParseInt(started, 10, 64)
 		if err != nil || at <= 0 || at >= cutoff {
 			continue
 		}
@@ -32,7 +36,11 @@ func pruneOpenUsage(a *assignment, now time.Time, retention int) bool {
 		delete(a.Prints, key)
 		changed = true
 	}
-	return changed
+	count := len(a.Checkpoints)
+	a.Checkpoints = slices.DeleteFunc(a.Checkpoints, func(c positionstate.Checkpoint) bool {
+		return c.At.UnixNano() < cutoff && (a.Baseline == nil || a.Baseline.Job == nil || !a.Baseline.Job.Active)
+	})
+	return changed || len(a.Checkpoints) != count
 }
 
 // Only an explicitly retired printer can have its retained records pruned.

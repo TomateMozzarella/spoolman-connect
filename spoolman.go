@@ -51,8 +51,12 @@ func (s *spoolman) request(ctx context.Context, method, path string, body io.Rea
 }
 
 func (s *spoolman) use(ctx context.Context, id int, mm float64) error {
+	return s.putUsage(ctx, id, fmt.Sprintf(`{"use_length":%g}`, mm))
+}
+
+func (s *spoolman) putUsage(ctx context.Context, id int, body string) error {
 	// Spoolman's PUT increments consumption. Disable automatic HTTP replays.
-	reqBody := struct{ io.Reader }{strings.NewReader(fmt.Sprintf(`{"use_length":%g}`, mm))}
+	reqBody := struct{ io.Reader }{strings.NewReader(body)}
 	var result spool
 	err := s.request(ctx, http.MethodPut, fmt.Sprintf("/%d/use", id), reqBody, &result)
 	// A successful HTTP status confirms the debit even if its spool body is absent or unreadable.
@@ -67,6 +71,10 @@ func (s *spoolman) use(ctx context.Context, id int, mm float64) error {
 }
 
 func (s *spoolman) rememberMass(roll spool) {
+	s.profiles.Store(roll.ID, rollProfile(roll))
+}
+
+func rollProfile(roll spool) filamentProfile {
 	d, density := roll.Filament.Diameter, roll.Filament.Density
 	profile := filamentProfile{material: roll.Filament.Material, color: roll.Filament.Color}
 	if d != nil && density != nil && *d > 0 && *density > 0 {
@@ -75,7 +83,7 @@ func (s *spoolman) rememberMass(roll spool) {
 			profile.gramsPerMM = factor
 		}
 	}
-	s.profiles.Store(roll.ID, profile)
+	return profile
 }
 
 func (s *spoolman) usageProfile(id int) filamentProfile {

@@ -60,6 +60,20 @@ func (s *spoolman) lockSpool(id int) func() {
 	return lock.Unlock
 }
 
+// Lock stripes in a consistent order, even for opposite transfers.
+func (s *spoolman) lockTransfer(from, to int) func() {
+	if s.storeLocks == nil {
+		return func() {}
+	}
+	n := len(s.storeLocks.spools)
+	i, j := from%n, to%n
+	if i == j {
+		return s.lockSpool(i)
+	}
+	first, second := s.lockSpool(min(i, j)), s.lockSpool(max(i, j))
+	return func() { second(); first() }
+}
+
 func (s *spoolman) load(key string) (assignment, error) {
 	return s.loadParts(context.Background(), key, true, true)
 }

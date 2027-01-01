@@ -20,10 +20,11 @@ func (s *spoolman) completeBooking(a assignment, state string) assignment {
 		a.UsageDays = nil
 		a.StatsGeneration = generation
 	}
+	now, profile := time.Now(), s.usageProfile(a.DebitSpool())
 	if s.statsMode != "paused" {
-		addUsageDay(&a, time.Now(), s.usageProfile(a.DebitSpool()), s.statsRetention)
+		addUsageDay(&a, now, profile, s.statsRetention)
 	}
-	resolved := a.RecordBooking(state, s.grams(a.DebitSpool(), a.Pending), time.Now())
+	resolved := s.recordUsage(a, state, profile, now)
 	resolved.History = s.visibleHistory(resolved.History)
 	return resolved
 }
@@ -81,6 +82,10 @@ func (s *spoolman) retryReviewedBooking(ctx context.Context, key string, a assig
 
 // The write lock serializes recovery and manual acknowledgement.
 func (s *spoolman) recoverBooking(ctx context.Context, key string, a assignment, device, tool string) error {
+	if a.Correction != nil {
+		// Neither leg of a transfer is safe to replay from telemetry.
+		return nil
+	}
 	if a.PendingReason == "offline" {
 		if time.Now().Before(a.NextAttempt) {
 			return nil

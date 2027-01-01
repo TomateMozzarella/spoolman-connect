@@ -22,8 +22,8 @@ func (w *Write) insertHistory(key string, id int64, raw string) error {
 	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
 		return err
 	}
-	_, err := w.tx.ExecContext(w.ctx, `INSERT INTO spoolman_history(position,id,body,job,spool_id,state,retried,reason,at_epoch)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, key, id, raw, entry.Job, entry.SpoolID, entry.State, retryFlag(entry.Retried), entry.Reason, entry.At.Unix())
+	_, err := w.tx.ExecContext(w.ctx, `INSERT INTO spoolman_history(position,id,body,job,spool_id,state,retried,reason,at_epoch,section)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, key, id, raw, entry.Job, entry.SpoolID, entry.State, retryFlag(entry.Retried), entry.Reason, entry.At.Unix(), entry.Section)
 	return err
 }
 
@@ -37,8 +37,8 @@ func (w *Write) AppendBooking(key string, entry booking.Entry, cutoff *int64) er
 	if entry.Job != "" {
 		var id int64
 		var raw string
-		err := w.tx.QueryRowContext(w.ctx, `SELECT id,body FROM spoolman_history WHERE position=$1 AND job=$2 AND spool_id=$3 AND state=$4 AND retried=$5 AND reason=$6 ORDER BY id LIMIT 1`,
-			key, entry.Job, entry.SpoolID, entry.State, retryFlag(entry.Retried), entry.Reason).Scan(&id, &raw)
+		err := w.tx.QueryRowContext(w.ctx, `SELECT id,body FROM spoolman_history WHERE position=$1 AND job=$2 AND spool_id=$3 AND state=$4 AND retried=$5 AND reason=$6 AND section=$7 ORDER BY id LIMIT 1`,
+			key, entry.Job, entry.SpoolID, entry.State, retryFlag(entry.Retried), entry.Reason, entry.Section).Scan(&id, &raw)
 		if err == nil {
 			var previous booking.Entry
 			if err := json.Unmarshal([]byte(raw), &previous); err != nil {

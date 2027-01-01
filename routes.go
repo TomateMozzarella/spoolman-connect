@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tomatemozzarella/spoolman-connect/internal/booking"
 	"github.com/tomatemozzarella/spoolman-connect/internal/httpapi"
 	"log"
 	"maps"
@@ -24,6 +25,9 @@ import (
 )
 
 type position struct {
+	Correction          *booking.Correction  `json:"pending_correction,omitempty"`
+	ActiveSection       openUsage            `json:"active_section,omitzero"`
+	Measured            []measuredUsage      `json:"measured,omitempty"`
 	TagFullWeight       *float64             `json:"tag_full_weight,omitempty"`
 	TagNominal          bool                 `json:"tag_nominal,omitempty"`
 	Device              string               `json:"device"`
@@ -79,6 +83,7 @@ func (m *module) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /positions", m.assign)
 	mux.HandleFunc("PUT /positions/assignment", m.positionAction("assignment"))
+	mux.HandleFunc("POST /positions/corrections", m.positionAction("corrections"))
 	mux.HandleFunc("POST /positions/bookings", m.positionAction("bookings"))
 	mux.HandleFunc("POST /positions/pending/acknowledge", m.positionAction("acknowledge"))
 	mux.HandleFunc("POST /positions/pending/retry", m.positionAction("retry"))
@@ -245,8 +250,14 @@ func (s *spoolman) spoolInUseContext(ctx context.Context, id int) (bool, error) 
 		return false, err
 	}
 	for _, a := range heads {
-		if a.SpoolID == id || (a.Pending > 0 && a.PendingSpool == id) {
+		if a.SpoolID == id || (a.Pending > 0 && a.PendingSpool == id) ||
+			a.Correction != nil && (a.Correction.From == id || a.Correction.To == id) {
 			return true, nil
+		}
+		for _, m := range a.Measured {
+			if m.SpoolID == id {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
@@ -273,8 +284,9 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 	for _, d := range devices {
 		var state string
 		_ = json.Unmarshal(d.State["/state"], &state)
-		printing := d.Connected && activeJobState(state)
-		paused := printing && strings.EqualFold(state, "PAUSED")
+		replacing := replacementPause(d, state)
+		printing := d.Connected && (activeJobState(state) || replacing)
+		paused := printing && (strings.EqualFold(state, "PAUSED") || replacing)
 		tools := positions(d)
 		tree := connectorapi.ReadTools(d.State)
 		if len(tools) == 0 {
@@ -301,10 +313,15 @@ func (m *module) listPositions(w http.ResponseWriter, r *http.Request) {
 				row.Revision = a.Revision
 				row.Unassigned, row.PendingSpool = a.Unassigned, a.PendingSpool
 				row.PendingReason = a.PendingReason
+				row.Correction, row.ActiveSection = a.Correction, activeSection(a)
 				row.PendingPrint, row.History = a.PendingPrint, s.visibleHistory(a.History)
+				for i := range row.History {
+					row.History[i].Details = nil
+				}
 				row.PendingRetried = a.Attempt != nil && a.Attempt.Retried
 				row.PendingLastUsedHint = a.Attempt != nil && a.Attempt.UsedSinceAttempt
 				row.Prints = a.Prints
+				row.Measured = a.Measured
 				if row.PendingSpool == 0 && a.Pending > 0 {
 					row.PendingSpool = a.SpoolID
 				}
@@ -370,16 +387,17 @@ func gcodeTools(tree connectorapi.ToolTree, tool connectorapi.ToolID) []int {
 }
 
 type change struct {
-	Device   string  `json:"device"`
-	Tool     string  `json:"tool"`
-	SpoolID  int     `json:"spool_id"`
-	Resolve  bool    `json:"resolve"`
-	Retry    bool    `json:"retry,omitempty"`
-	Book     bool    `json:"book"`
-	Print    string  `json:"print,omitempty"`
-	Version  *uint64 `json:"version"`
-	Revision *uint64 `json:"assignment_version,omitempty"`
-	Source   string  `json:"source,omitempty"`
+	Correction *correctionRequest `json:"-"`
+	Device     string             `json:"device"`
+	Tool       string             `json:"tool"`
+	SpoolID    int                `json:"spool_id"`
+	Resolve    bool               `json:"resolve"`
+	Retry      bool               `json:"retry,omitempty"`
+	Book       bool               `json:"book"`
+	Print      string             `json:"print,omitempty"`
+	Version    *uint64            `json:"version"`
+	Revision   *uint64            `json:"assignment_version,omitempty"`
+	Source     string             `json:"source,omitempty"`
 }
 
 type positionVersionRequest struct {
@@ -403,6 +421,16 @@ func readPositionChange(w http.ResponseWriter, r *http.Request, action string) (
 		}
 		return change{Device: input.Device, Tool: input.Tool, Version: input.Version,
 			SpoolID: *input.SpoolID, Revision: input.Revision, Source: input.Source}, true
+	case "corrections":
+		var input struct {
+			positionVersionRequest
+			correctionRequest
+		}
+		if !httpapi.DecodeJSON(w, r, limit, &input) || input.Job == "" || input.Section <= 0 ||
+			input.From <= 0 || input.To <= 0 || input.From == input.To {
+			return change{}, false
+		}
+		return change{Device: input.Device, Tool: input.Tool, Version: input.Version, Correction: &input.correctionRequest}, true
 	case "bookings":
 		var input struct {
 			positionVersionRequest
@@ -470,7 +498,11 @@ func (m *module) changePosition(w http.ResponseWriter, r *http.Request, action s
 	key := assignmentKey(s, body.Device, body.Tool)
 	unlock := m.lockPosition(key)
 	defer unlock()
-	a, err := s.loadParts(ctx, key, false, false)
+	full := body.Correction != nil
+	a, err := s.loadParts(ctx, key, full, full)
+	if err == nil && s.database != nil && body.Resolve && a.Correction != nil {
+		a, err = s.loadParts(ctx, key, true, true)
+	}
 	if err != nil {
 		httpapi.Problem(w, 503, "The spool assignment could not be loaded.")
 		return
@@ -482,6 +514,10 @@ func (m *module) changePosition(w http.ResponseWriter, r *http.Request, action s
 	}
 	if stale || m.spool.Load() != s {
 		httpapi.Problem(w, 409, "The spool assignment or booking has changed. Refresh the view.")
+		return
+	}
+	if body.Correction != nil || body.Resolve && a.Correction != nil {
+		s.correctSection(w, ctx, key, a, body)
 		return
 	}
 	if body.Resolve {

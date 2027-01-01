@@ -86,10 +86,7 @@ func addUsageDay(a *assignment, now time.Time, profile filamentProfile, retentio
 		}
 	}
 	day := days[today]
-	delta := usageTotals{MM: a.Pending, Grams: profile.gramsPerMM * a.Pending}
-	if delta.Grams == 0 {
-		delta.UnknownMM = delta.MM
-	}
+	delta := contribution(a.Pending, profile.gramsPerMM)
 	day.Total = day.Total.Add(delta)
 	materials, colors := make(map[string]usageTotals), make(map[string]usageTotals)
 	maps.Copy(materials, day.Materials)

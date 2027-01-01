@@ -46,7 +46,7 @@ func (s *spoolman) completeAndSaveBooking(ctx context.Context, key string, a ass
 				return err
 			}
 		}
-		next := a.RecordBooking(state, profile.gramsPerMM*a.Pending, now)
+		next := s.recordUsage(a, state, profile, now)
 		entry := next.History[0]
 		var cutoff *int64
 		if s.historyRetention >= 0 {
